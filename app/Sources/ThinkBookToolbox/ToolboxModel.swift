@@ -169,8 +169,10 @@ final class ToolboxModel: ObservableObject {
         guard isG6ADR, !checkingEFI else { return }
         checkingEFI = true
         efiCheckError = nil
-        let targetChannel = channel ?? EFIChannel.detectedDefault(from: G6ADRDriversStatus.read())
         let bootedEFI = EFIPartition.list().first
+        let targetChannel = channel
+            ?? EFIUpdater.installedInfo(efi: bootedEFI)?.channel
+            ?? EFIChannel.detectedDefault(from: G6ADRDriversStatus.read())
         Task { @MainActor in
             defer { checkingEFI = false }
             do {

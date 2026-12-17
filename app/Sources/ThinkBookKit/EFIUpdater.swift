@@ -76,20 +76,40 @@ public struct EFIRelease: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct InstalledEFIInfo: Equatable, Sendable {
+    public let version: String
+    public let channel: EFIChannel
+    public let fromEFI: Bool
+
+    public init(version: String, channel: EFIChannel, fromEFI: Bool) {
+        self.version = version
+        self.channel = channel
+        self.fromEFI = fromEFI
+    }
+}
+
 public struct EFICheckResult: Equatable, Sendable {
     public let latest: EFIRelease
     public let releases: [EFIRelease]
     public let allChannelReleases: [EFIRelease]
     public let installedVersion: String?
+    public let installedInfo: InstalledEFIInfo?
     public let updateAvailable: Bool
     public let isHigherVersion: Bool
 
+    public var isDifferentChannelInstalled: Bool {
+        guard let info = installedInfo else { return false }
+        return info.channel != latest.channel
+    }
+
     public init(latest: EFIRelease, releases: [EFIRelease], allChannelReleases: [EFIRelease],
-                installedVersion: String?, updateAvailable: Bool, isHigherVersion: Bool) {
+                installedVersion: String?, installedInfo: InstalledEFIInfo? = nil,
+                updateAvailable: Bool, isHigherVersion: Bool) {
         self.latest = latest
         self.releases = releases
         self.allChannelReleases = allChannelReleases
         self.installedVersion = installedVersion
+        self.installedInfo = installedInfo
         self.updateAvailable = updateAvailable
         self.isHigherVersion = isHigherVersion
     }
@@ -186,7 +206,10 @@ public enum EFIUpdater {
             .appendingPathComponent("ThinkBookToolbox Backups", isDirectory: true)
     }
 
-    private static func defaultsKey(_ channel: EFIChannel) -> String {
+    private static let activeVersionKey = "efiInstalledVersion.active"
+    private static let activeChannelKey = "efiInstalledChannel.active"
+
+    private static func legacyDefaultsKey(_ channel: EFIChannel) -> String {
         "efiInstalledVersion.\(channel.rawValue)"
     }
 
@@ -228,33 +251,69 @@ public enum EFIUpdater {
         return Updater.isNewer(core(a), than: core(b))
     }
 
-    /// Reads the installed EFI version from the mounted EFI marker file first, falling back to UserDefaults.
-    public static func installedVersion(efi: EFIPartition?, channel: EFIChannel) -> String? {
+    /// Detects which channel a mounted EFI's config.plist belongs to (checks RembrandtGfx.kext).
+    private static func detectChannelFromMountedEFI(_ mount: String) -> EFIChannel? {
+        let cfgURL = URL(fileURLWithPath: mount).appendingPathComponent("EFI/OC/config.plist")
+        guard let data = try? Data(contentsOf: cfgURL),
+              let cfg = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let add = (cfg["Kernel"] as? [String: Any])?["Add"] as? [[String: Any]] else { return nil }
+        let hasRembrandt = add.contains { entry in
+            (entry["Enabled"] as? Bool) == true
+                && ((entry["BundlePath"] as? String)?.localizedCaseInsensitiveContains("RembrandtGfx.kext") == true)
+        }
+        return hasRembrandt ? .hybrid : .discrete
+    }
+
+    /// Reads the single active EFI version & channel currently installed on `efi` (from EFI marker first, then UserDefaults).
+    /// An EFI partition can hold only one channel at a time, so switching branches never shows stale data from the other branch.
+    public static func installedInfo(efi: EFIPartition?) -> InstalledEFIInfo? {
         if let mount = efi?.mountPoint {
             let marker = URL(fileURLWithPath: mount).appendingPathComponent("EFI/OC/\(versionFileName)")
             if let data = try? Data(contentsOf: marker) {
                 if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let ver = json["version"] as? String {
-                    let ch = json["channel"] as? String
-                    if ch == nil || ch == channel.rawValue {
-                        return normalizeVersion(ver)
-                    }
+                    let norm = normalizeVersion(ver)
+                    let ch = (json["channel"] as? String).flatMap(EFIChannel.init(rawValue:))
+                        ?? (norm.lowercased().contains("igpu") ? .hybrid : detectChannelFromMountedEFI(mount) ?? .discrete)
+                    return InstalledEFIInfo(version: norm, channel: ch, fromEFI: true)
                 } else if let text = String(data: data, encoding: .utf8) {
-                    let v = normalizeVersion(text)
-                    if !v.isEmpty, channel.matchesTag(v) { return v }
+                    let norm = normalizeVersion(text)
+                    if !norm.isEmpty {
+                        let ch: EFIChannel = norm.lowercased().contains("igpu") ? .hybrid : (detectChannelFromMountedEFI(mount) ?? .discrete)
+                        return InstalledEFIInfo(version: norm, channel: ch, fromEFI: true)
+                    }
                 }
             }
         }
-        if let saved = UserDefaults.standard.string(forKey: defaultsKey(channel)), !saved.isEmpty {
-            return normalizeVersion(saved)
+        if let savedVer = UserDefaults.standard.string(forKey: activeVersionKey), !savedVer.isEmpty,
+           let savedChRaw = UserDefaults.standard.string(forKey: activeChannelKey),
+           let savedCh = EFIChannel(rawValue: savedChRaw) {
+            return InstalledEFIInfo(version: normalizeVersion(savedVer), channel: savedCh, fromEFI: false)
+        }
+        // One-time migration from legacy per-channel keys (prefer hybrid if both existed, or whichever is set)
+        for ch in [EFIChannel.hybrid, EFIChannel.discrete] {
+            if let legacy = UserDefaults.standard.string(forKey: legacyDefaultsKey(ch)), !legacy.isEmpty {
+                return InstalledEFIInfo(version: normalizeVersion(legacy), channel: ch, fromEFI: false)
+            }
         }
         return nil
     }
 
-    /// Records the installed EFI version in UserDefaults and (if mounted & writable) on the EFI volume.
+    /// Returns the installed EFI version ONLY if the currently installed EFI belongs to `channel`; otherwise `nil`.
+    public static func installedVersion(efi: EFIPartition?, channel: EFIChannel) -> String? {
+        guard let info = installedInfo(efi: efi), info.channel == channel else { return nil }
+        return info.version
+    }
+
+    /// Records the single active installed EFI version & channel in UserDefaults and (if mounted & writable) on the EFI volume.
     public static func recordInstalledVersion(_ version: String, channel: EFIChannel, efi: EFIPartition? = nil) {
         let norm = normalizeVersion(version)
-        UserDefaults.standard.set(norm, forKey: defaultsKey(channel))
+        UserDefaults.standard.set(norm, forKey: activeVersionKey)
+        UserDefaults.standard.set(channel.rawValue, forKey: activeChannelKey)
+        // Clear legacy per-channel keys so stale records from the other branch never leak back
+        for ch in EFIChannel.allCases {
+            UserDefaults.standard.removeObject(forKey: legacyDefaultsKey(ch))
+        }
         if let mount = efi?.mountPoint {
             let ocDir = URL(fileURLWithPath: mount).appendingPathComponent("EFI/OC")
             if FileManager.default.isWritableFile(atPath: ocDir.path),
@@ -332,13 +391,15 @@ public enum EFIUpdater {
         guard let latest = stableLatest ?? channelReleases.first else {
             throw EFIUpdateError.noRelease(channel)
         }
-        let installed = installedVersion(efi: efi, channel: channel)
+        let info = installedInfo(efi: efi)
+        let installed = (info?.channel == channel) ? info?.version : nil
         let higher = installed.map { isNewer(latest.version, than: $0) } ?? false
         return EFICheckResult(
             latest: latest,
             releases: channelReleases,
             allChannelReleases: allReleases,
             installedVersion: installed,
+            installedInfo: info,
             updateAvailable: installed == nil || higher,
             isHigherVersion: higher
         )

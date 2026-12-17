@@ -94,7 +94,13 @@ if cmd == "efi-check" {
         do {
             let res = try await EFIUpdater.check(channel: channel, efi: efi)
             print("Channel     \(channel.title)")
-            print("Installed   \(res.installedVersion.map { "v\($0)" } ?? "not recorded")")
+            if let cur = res.installedVersion {
+                print("Installed   v\(cur)")
+            } else if let other = res.installedInfo {
+                print("Installed   not on this branch (currently \(other.channel.title) v\(other.version))")
+            } else {
+                print("Installed   not recorded")
+            }
             print("Latest      \(res.latest.tag)  (\(res.latest.zipName))")
             if let sha = res.latest.expectedSHA256 { print("SHA-256     \(sha)") }
             print("Status      \(res.isHigherVersion ? "update available" : (res.installedVersion != nil ? "up to date" : "ready to install"))")

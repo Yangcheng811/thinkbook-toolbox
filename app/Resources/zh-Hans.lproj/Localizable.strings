@@ -434,3 +434,7 @@
 "Disabled verbose boot (-v) in EFI/OC/config.plist. Restart to apply." = "已在 EFI/OC/config.plist 中关闭 -v 啰嗦模式启动，重启后生效。";
 "Enabled -v in config.plist (restart to apply)." = "已在 config.plist 中开启 -v（重启生效）。";
 "Disabled -v in config.plist (restart to apply)." = "已在 config.plist 中关闭 -v（重启生效）。";
+"Installed: %@" = "当前：%@";
+"Not installed (currently %@ v%@)" = "未安装（当前已安装 %1$@ v%2$@）";
+"Current EFI is %@ (v%@) — not on this branch" = "当前为 %1$@（v%2$@），未安装本分支";
+"Switch to %@…" = "切换到 %@…";

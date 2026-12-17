@@ -58,8 +58,13 @@ final class DriversModel: ObservableObject {
 
     init() {
         let initialG6 = G6ADRDriversStatus.read()
+        let initialEFIs = EFIPartition.list()
         self.g6 = initialG6
-        self.efiChannel = EFIChannel.detectedDefault(from: initialG6)
+        self.efis = initialEFIs
+        self.selectedEFI = initialEFIs.first?.device
+        self.efiChannel = EFIUpdater.installedInfo(efi: initialEFIs.first)?.channel
+            ?? EFIChannel.detectedDefault(from: initialG6)
+        self.verboseBoot = EFIUpdater.readVerboseBoot(efi: initialEFIs.first)
     }
 
     var selectedRelease: EFIRelease? {
@@ -81,13 +86,15 @@ final class DriversModel: ObservableObject {
         verboseBoot = EFIUpdater.readVerboseBoot(efi: efi)
         NotificationCenter.default.post(name: .thinkBookVerboseBootUpdated, object: verboseBoot)
         if let check = efiCheck {
-            let installed = EFIUpdater.installedVersion(efi: efi, channel: efiChannel)
+            let info = EFIUpdater.installedInfo(efi: efi)
+            let installed = (info?.channel == efiChannel) ? info?.version : nil
             let higher = installed.map { EFIUpdater.isNewer(check.latest.version, than: $0) } ?? false
             efiCheck = EFICheckResult(
                 latest: check.latest,
                 releases: check.releases,
                 allChannelReleases: check.allChannelReleases,
                 installedVersion: installed,
+                installedInfo: info,
                 updateAvailable: installed == nil || higher,
                 isHigherVersion: higher
             )
@@ -129,13 +136,15 @@ final class DriversModel: ObservableObject {
                     .filter { $0.channel == release.channel }
                     .sorted { EFIUpdater.isNewer($0.version, than: $1.version) }
                 let latest = filtered.first { !$0.isPrerelease } ?? filtered.first ?? release
-                let installed = EFIUpdater.installedVersion(efi: efi, channel: release.channel)
+                let info = EFIUpdater.installedInfo(efi: efi)
+                let installed = (info?.channel == release.channel) ? info?.version : nil
                 let higher = installed.map { EFIUpdater.isNewer(latest.version, than: $0) } ?? false
                 efiCheck = EFICheckResult(
                     latest: latest,
                     releases: filtered,
                     allChannelReleases: all,
                     installedVersion: installed,
+                    installedInfo: info,
                     updateAvailable: installed == nil || higher,
                     isHigherVersion: higher
                 )
@@ -563,6 +572,9 @@ struct DriversView: View {
                     } else if check.installedVersion != nil {
                         Label("Up to date", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
+                    } else if let other = check.installedInfo, other.channel != model.efiChannel {
+                        Label(L("Installed: %@", other.channel.title), systemImage: "info.circle")
+                            .foregroundStyle(.blue)
                     }
                 }
             }
@@ -589,10 +601,15 @@ struct DriversView: View {
         }
 
         LabeledContent("Installed EFI") {
-            if let cur = EFIUpdater.installedVersion(efi: model.efi, channel: model.efiChannel) {
-                Text(verbatim: "v" + cur)
+            let info = EFIUpdater.installedInfo(efi: model.efi)
+            if let info, info.channel == model.efiChannel {
+                Text(verbatim: "v" + info.version)
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(.secondary)
+            } else if let info {
+                Text(L("Not installed (currently %@ v%@)", info.channel.title, info.version))
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.trailing)
             } else {
                 HStack(spacing: 8) {
                     Text("Not recorded yet").foregroundStyle(.secondary)
@@ -630,6 +647,12 @@ struct DriversView: View {
                 } else if check.installedVersion != nil {
                     Label(L("Up to date (%@)", check.latest.tag), systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
+                } else if let other = check.installedInfo, other.channel != model.efiChannel {
+                    Label(L("Current EFI is %@ (v%@) — not on this branch", other.channel.title, other.version),
+                          systemImage: "arrow.left.arrow.right.circle")
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
                 } else {
                     Label(L("Latest release: %@", check.latest.tag), systemImage: "info.circle")
                         .foregroundStyle(.blue)
@@ -678,11 +701,15 @@ struct DriversView: View {
                     .disabled(model.checkingEFI)
                 if let rel = model.selectedRelease {
                     let installed = model.efiCheck?.installedVersion
+                    let isDiffChannel = model.efiCheck?.isDifferentChannelInstalled == true
                     let isUpgrade = installed.map { EFIUpdater.isNewer(rel.version, than: $0) } ?? false
                     let isDowngrade = installed.map { EFIUpdater.isNewer($0, than: rel.version) } ?? false
                     if isUpgrade {
                         Button(L("Auto-Update EFI (%@)…", rel.tag)) { model.confirmEFIUpdate = true }
                             .buttonStyle(.borderedProminent)
+                            .disabled(!rel.hasChecksumSource)
+                    } else if isDiffChannel {
+                        Button(L("Switch to %@…", rel.tag)) { model.confirmEFIUpdate = true }
                             .disabled(!rel.hasChecksumSource)
                     } else if isDowngrade {
                         Button(L("Rollback to %@…", rel.tag)) { model.confirmEFIUpdate = true }
