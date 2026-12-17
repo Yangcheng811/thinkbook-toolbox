@@ -318,7 +318,9 @@
 "Backed up current EFI to %@" = "已将当前 EFI 完整备份至 %@";
 "Installing OpenCore EFI %@ onto %@…" = "正在将 OpenCore EFI %1$@ 安装到 %2$@…";
 "EFI updated to %@. Restart your Mac to boot the new OpenCore EFI." = "EFI 已更新至 %@。请重启电脑以使用新版 OpenCore EFI 引导。";
-"Automatically check for EFI updates" = "自动检查 EFI 更新";
+"Automatically check for EFI updates" = "自动检查驱动 / EFI 更新";
+"Automatically check for app updates" = "自动检查应用更新";
+"Download & Update" = "下载并更新";
 "OpenCore EFI Updates" = "OpenCore EFI 更新";
 "Checking…" = "正在检查…";
 "%@ available" = "有新版本 %@";

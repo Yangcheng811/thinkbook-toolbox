@@ -103,6 +103,9 @@ final class ToolboxModel: ObservableObject {
     @Published private(set) var update: AppRelease?
     @Published private(set) var updateStatus: String?
     @Published private(set) var updating = false
+    @Published var autoCheckAppUpdates: Bool = Updater.autoCheckEnabled {
+        didSet { Updater.autoCheckEnabled = autoCheckAppUpdates }
+    }
     private var dismissedUpdate: String?
     private var updateTimer: Timer?
     private var efiCheckObserver: NSObjectProtocol?
@@ -132,14 +135,18 @@ final class ToolboxModel: ObservableObject {
             Task { @MainActor in self?.efiCheck = result }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-            self?.checkForUpdates()
+            if self?.autoCheckAppUpdates == true {
+                self?.checkForUpdates()
+            }
             if self?.isG6ADR == true && self?.autoCheckEFIUpdates == true {
                 self?.checkForEFIUpdates()
             }
         }
         updateTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.checkForUpdates()
+                if self?.autoCheckAppUpdates == true {
+                    self?.checkForUpdates()
+                }
                 if self?.isG6ADR == true && self?.autoCheckEFIUpdates == true {
                     self?.checkForEFIUpdates()
                 }

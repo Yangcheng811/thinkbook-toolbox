@@ -35,6 +35,7 @@ private struct GeneralSettings: View {
                 .pickerStyle(.segmented)
             }
             Section {
+                Toggle("Automatically check for app updates", isOn: $model.autoCheckAppUpdates)
                 LabeledContent("Version") {
                     Text(verbatim: Updater.currentVersion).monospacedDigit()
                 }

@@ -56,7 +56,7 @@ struct UpdateView: View {
                         .textSelection(.enabled)
                         .padding(10)
                 }
-                .frame(height: 200)
+                .frame(height: 260)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
             }
 
@@ -70,7 +70,7 @@ struct UpdateView: View {
                     Button("Later") { model.dismissUpdate(); UpdateWindow.shared.close() }
                         .glassButtonStyle()
                         .disabled(model.updating)
-                    Button("Update", action: model.installUpdate)
+                    Button("Download & Update", action: model.installUpdate)
                         .glassButtonStyle(prominent: true)
                         .keyboardShortcut(.defaultAction)
                         .disabled(model.updating)
@@ -81,6 +81,6 @@ struct UpdateView: View {
             }
         }
         .padding(20)
-        .frame(width: 480)
+        .frame(width: 540)
     }
 }

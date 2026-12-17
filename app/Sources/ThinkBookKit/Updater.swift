@@ -43,6 +43,13 @@ public enum Updater {
     }
     static let bundleID = "local.thinkbook.Toolbox"
 
+    public static let autoCheckDefaultsKey = "autoCheckAppUpdates"
+
+    public static var autoCheckEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: autoCheckDefaultsKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: autoCheckDefaultsKey) }
+    }
+
     public static var currentVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
@@ -77,6 +84,7 @@ public enum Updater {
         var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("ThinkBookToolbox/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.timeoutInterval = 20
         // GitHub marks this reply cacheable for 60 s; never answer "up to date" from a stale copy.
         req.cachePolicy = .reloadIgnoringLocalCacheData
