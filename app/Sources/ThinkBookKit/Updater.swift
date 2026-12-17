@@ -80,6 +80,7 @@ public enum Updater {
     }
 
     /// The latest release if it is newer than this app, else nil.
+    /// Falls back to GitHub's web redirect + Atom feed when api.github.com returns HTTP 403/429 (rate limit).
     public static func check() async throws -> AppRelease? {
         var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -90,6 +91,9 @@ public enum Updater {
         req.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse else { throw UpdateError.badResponse("no response") }
+        if http.statusCode == 403 || http.statusCode == 429 {
+            return try await checkViaWebFallback()
+        }
         guard http.statusCode == 200 else { throw UpdateError.badResponse("HTTP \(http.statusCode)") }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tag = json["tag_name"] as? String else { throw UpdateError.badResponse("unexpected reply") }
@@ -103,6 +107,67 @@ public enum Updater {
         guard let dmg = asset("ThinkBookToolbox-\(version).dmg"),
               let sha = asset("ThinkBookToolbox-\(version).dmg.sha256") else { throw UpdateError.noAsset }
         return AppRelease(version: version, notes: json["body"] as? String ?? "", dmgURL: dmg, sha256URL: sha)
+    }
+
+    /// Zero-rate-limit fallback using github.com/releases/latest redirect + releases.atom when api.github.com is rate-limited.
+    private static func checkViaWebFallback() async throws -> AppRelease? {
+        var headReq = URLRequest(url: URL(string: "https://github.com/\(repo)/releases/latest")!)
+        headReq.httpMethod = "HEAD"
+        headReq.setValue("ThinkBookToolbox/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        headReq.cachePolicy = .reloadIgnoringLocalCacheData
+        headReq.timeoutInterval = 20
+        let (_, headResp) = try await URLSession.shared.data(for: headReq)
+        guard let finalURL = headResp.url,
+              let range = finalURL.path.range(of: "/releases/tag/") else {
+            throw UpdateError.badResponse("HTTP 403 (API rate limit)")
+        }
+        let tag = String(finalURL.path[range.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let version = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        guard isNewer(version, than: currentVersion) else { return nil }
+
+        let base = "https://github.com/\(repo)/releases/download/\(tag)"
+        guard let dmgURL = URL(string: "\(base)/ThinkBookToolbox-\(version).dmg"),
+              let shaURL = URL(string: "\(base)/ThinkBookToolbox-\(version).dmg.sha256") else {
+            throw UpdateError.noAsset
+        }
+        var shaReq = URLRequest(url: shaURL)
+        shaReq.httpMethod = "HEAD"
+        shaReq.setValue("ThinkBookToolbox/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        shaReq.timeoutInterval = 15
+        let (_, shaResp) = try await URLSession.shared.data(for: shaReq)
+        guard let shaHTTP = shaResp as? HTTPURLResponse, (200..<400).contains(shaHTTP.statusCode) else {
+            throw UpdateError.noAsset
+        }
+
+        let notes = await fetchAtomNotes(forTag: tag)
+        return AppRelease(version: version, notes: notes, dmgURL: dmgURL, sha256URL: shaURL)
+    }
+
+    private static func fetchAtomNotes(forTag tag: String) async -> String {
+        guard let url = URL(string: "https://github.com/\(repo)/releases.atom") else { return "" }
+        var req = URLRequest(url: url)
+        req.setValue("ThinkBookToolbox/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 15
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return "" }
+        let xml = String(decoding: data, as: UTF8.self)
+        for entry in xml.components(separatedBy: "<entry>").dropFirst() {
+            guard entry.contains("/releases/tag/\(tag)\"") || entry.contains("/releases/tag/\(tag)&") else { continue }
+            guard let start = entry.range(of: "<content"),
+                  let gt = entry[start.upperBound...].firstIndex(of: ">"),
+                  let end = entry[gt...].range(of: "</content>") else { continue }
+            var html = String(entry[entry.index(after: gt)..<end.lowerBound])
+            // Unescape XML entities first, then strip HTML tags cleanly
+            let entities = [("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&"), ("&quot;", "\""), ("&#39;", "'")]
+            for (k, v) in entities { html = html.replacingOccurrences(of: k, with: v) }
+            html = html.replacingOccurrences(of: #"(?i)</(p|li|h[1-6]|div|br\s*/?)>"#, with: "\n", options: .regularExpression)
+            html = html.replacingOccurrences(of: #"(?i)<li[^>]*>"#, with: "• ", options: .regularExpression)
+            html = html.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+            html = html.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+            return html.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ""
     }
 
     /// Downloads, checks and stages the update, then starts the swap-and-relaunch helper.
