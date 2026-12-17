@@ -43,7 +43,6 @@ final class DriversModel: ObservableObject {
     @Published var checkingEFI = false
     @Published var efiCheckError: String?
     @Published var lastBackupURL: URL?
-    @Published var showReleaseNotes = false
     @Published var confirmEFIUpdate = false
 
     // Local archive verification state
@@ -109,13 +108,36 @@ final class DriversModel: ObservableObject {
                 if selectedReleaseTag == nil || !res.releases.contains(where: { $0.tag == selectedReleaseTag }) {
                     selectedReleaseTag = res.latest.tag
                 }
-                if res.isHigherVersion { showReleaseNotes = true }
                 NotificationCenter.default.post(name: .thinkBookEFICheckUpdated, object: res)
                 if localArchiveURL != nil { verifySelectedLocalArchive() }
             } catch {
                 efiCheckError = "\(error)"
             }
         }
+    }
+
+    func selectReleaseFromChangelog(_ release: EFIRelease) {
+        efiSource = .online
+        if efiChannel != release.channel {
+            efiChannel = release.channel
+            if let all = efiCheck?.allChannelReleases {
+                let filtered = all
+                    .filter { $0.channel == release.channel }
+                    .sorted { EFIUpdater.isNewer($0.version, than: $1.version) }
+                let latest = filtered.first { !$0.isPrerelease } ?? filtered.first ?? release
+                let installed = EFIUpdater.installedVersion(efi: efi, channel: release.channel)
+                let higher = installed.map { EFIUpdater.isNewer(latest.version, than: $0) } ?? false
+                efiCheck = EFICheckResult(
+                    latest: latest,
+                    releases: filtered,
+                    allChannelReleases: all,
+                    installedVersion: installed,
+                    updateAvailable: installed == nil || higher,
+                    isHigherVersion: higher
+                )
+            }
+        }
+        selectedReleaseTag = release.tag
     }
 
     func markLatestAsInstalled() {
@@ -131,7 +153,6 @@ final class DriversModel: ObservableObject {
             backupBox.value = try EFIUpdater.install(release, onto: targetEFI, log: log)
         } then: { [weak self] in
             self?.lastBackupURL = backupBox.value
-            self?.showReleaseNotes = false
             self?.refresh()
         }
     }
@@ -535,7 +556,11 @@ struct DriversView: View {
         Picker("EFI channel", selection: $model.efiChannel) {
             ForEach(EFIChannel.allCases) { Text($0.title).tag($0) }
         }
-        .onChange(of: model.efiChannel) { _ in
+        .onChange(of: model.efiChannel) { newChannel in
+            if let tag = model.selectedReleaseTag, newChannel.matchesTag(tag),
+               model.efiCheck?.releases.contains(where: { $0.tag == tag }) == true {
+                return
+            }
             model.efiCheck = nil
             model.selectedReleaseTag = nil
             model.efiCheckError = nil
@@ -607,40 +632,12 @@ struct DriversView: View {
                         .foregroundStyle(.red)
                 }
             }
-
-            if !rel.notes.isEmpty && (model.efiCheck?.isHigherVersion == true || model.showReleaseNotes) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(L("Release notes (%@)", rel.tag))
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Button(model.showReleaseNotes ? "Hide" : "Show") {
-                            model.showReleaseNotes.toggle()
-                        }
-                        .controlSize(.small)
-                    }
-                    if model.showReleaseNotes {
-                        ScrollView {
-                            Text((try? AttributedString(markdown: rel.notes,
-                                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                                 ?? AttributedString(rel.notes))
-                                .font(.callout)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
-                                .padding(8)
-                        }
-                        .frame(height: 140)
-                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                    }
-                }
-            }
         }
 
         if model.efi != nil {
             HStack(spacing: 8) {
-                if let rel = model.selectedRelease, !rel.notes.isEmpty,
-                   model.efiCheck?.isHigherVersion != true && !model.showReleaseNotes {
-                    Button("Release Notes") { model.showReleaseNotes = true }
+                Button("Release Notes") {
+                    EFIReleaseNotesWindow.shared.show(model: model)
                 }
                 if model.lastBackupURL != nil {
                     Button("Open Backup", action: model.openBackupsFolder)
@@ -778,7 +775,8 @@ struct DriversView: View {
     private func releaseLabel(_ rel: EFIRelease, isLatest: Bool) -> String {
         var parts = [rel.tag]
         if isLatest { parts.append(L("latest")) }
-        if let date = rel.publishedAt { parts.append(date) }
+        if rel.isPrerelease { parts.append(L("Pre-release")) }
+        if let dt = rel.formattedPublishedDateTime { parts.append(dt) }
         return parts.joined(separator: " · ")
     }
 

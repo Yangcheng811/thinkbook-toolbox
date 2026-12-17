@@ -397,3 +397,18 @@
 "Valid OpenCore EFI (%ld kexts · %@)" = "OpenCore EFI 结构完整（已启用 %1$ld 个 kext · %2$@）";
 "Invalid EFI archive" = "EFI 压缩包无效";
 "Install Verified Local EFI…" = "安装已校验的本地 EFI…";
+
+/* OpenCore EFI Release Notes Window */
+"OpenCore EFI Release Notes" = "OpenCore EFI 更新日志";
+"All Versions" = "全部版本";
+"%ld releases" = "共 %ld 个版本";
+"No releases loaded yet." = "暂未加载到发布版本。";
+"Installed" = "已安装";
+"Latest" = "最新";
+"Pre-release" = "测试版";
+"Select a version to view release notes." = "请选择左侧版本以查看更新日志。";
+"Published: %@" = "更新时间：%@";
+"Copy" = "复制";
+"No release notes provided." = "该版本未提供更新日志。";
+"Open on GitHub" = "在 GitHub 打开";
+"Select This Version" = "选择此版本";

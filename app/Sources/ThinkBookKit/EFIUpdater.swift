@@ -46,8 +46,10 @@ public struct EFIRelease: Identifiable, Equatable, Sendable {
     public let tag: String
     public let version: String
     public let channel: EFIChannel
+    public let isPrerelease: Bool
     public let notes: String
     public let publishedAt: String?
+    public let publishedDate: Date?
     public let zipURL: URL
     public let zipName: String
     public let zipSize: Int64
@@ -57,6 +59,14 @@ public struct EFIRelease: Identifiable, Equatable, Sendable {
 
     public var hasChecksumSource: Bool {
         expectedSHA256 != nil || sha256AssetURL != nil
+    }
+
+    public var formattedPublishedDateTime: String? {
+        guard let d = publishedDate else { return publishedAt }
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f.string(from: d)
     }
 }
 
@@ -242,7 +252,7 @@ public enum EFIUpdater {
     // MARK: - Check GitHub Releases (latest + previous versions)
 
     public static func check(channel: EFIChannel, efi: EFIPartition? = nil) async throws -> EFICheckResult {
-        var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=30")!)
+        var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=100")!)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("ThinkBookToolbox/\(Updater.currentVersion)", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 20
@@ -255,10 +265,12 @@ public enum EFIUpdater {
             throw EFIUpdateError.badResponse("unexpected reply")
         }
 
+        let iso = ISO8601DateFormatter()
         var allReleases: [EFIRelease] = []
         for item in list {
-            if (item["draft"] as? Bool) == true || (item["prerelease"] as? Bool) == true { continue }
+            if (item["draft"] as? Bool) == true { continue }
             guard let tag = item["tag_name"] as? String else { continue }
+            let isPre = (item["prerelease"] as? Bool) == true
             let releaseChannel: EFIChannel = tag.lowercased().contains("igpu") ? .hybrid : .discrete
             let assets = item["assets"] as? [[String: Any]] ?? []
             let zipAsset = assets.first { a in
@@ -281,14 +293,18 @@ public enum EFIUpdater {
             let htmlURL = (item["html_url"] as? String).flatMap(URL.init(string:))
                 ?? G6ADRDriversStatus.efiRepoURL
             let size = (zipAsset["size"] as? NSNumber)?.int64Value ?? 0
-            let publishedAt = (item["published_at"] as? String).map { String($0.prefix(10)) }
+            let pubRaw = item["published_at"] as? String ?? item["created_at"] as? String
+            let pubDate = pubRaw.flatMap { iso.date(from: $0) }
+            let publishedAt = pubRaw.map { String($0.prefix(10)) }
             let version = normalizeVersion(tag)
             allReleases.append(EFIRelease(
                 tag: tag,
                 version: version,
                 channel: releaseChannel,
+                isPrerelease: isPre,
                 notes: item["body"] as? String ?? "",
                 publishedAt: publishedAt,
+                publishedDate: pubDate,
                 zipURL: zipURL,
                 zipName: zipName,
                 zipSize: size,
@@ -298,11 +314,14 @@ public enum EFIUpdater {
             ))
         }
 
+        allReleases.sort { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
+
         let channelReleases = allReleases
             .filter { $0.channel == channel }
             .sorted { isNewer($0.version, than: $1.version) }
 
-        guard let latest = channelReleases.first else {
+        let stableLatest = channelReleases.first { !$0.isPrerelease }
+        guard let latest = stableLatest ?? channelReleases.first else {
             throw EFIUpdateError.noRelease(channel)
         }
         let installed = installedVersion(efi: efi, channel: channel)
