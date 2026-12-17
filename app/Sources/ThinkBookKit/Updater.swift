@@ -38,7 +38,9 @@ public enum UpdateError: Error, CustomStringConvertible {
 }
 
 public enum Updater {
-    public static let repo = "pandariayu/thinkbook-toolbox"
+    public static var repo: String {
+        G6ADRDriversStatus.read().isG6ADR ? "Yangcheng811/thinkbook-toolbox" : "pandariayu/thinkbook-toolbox"
+    }
     static let bundleID = "local.thinkbook.Toolbox"
 
     public static var currentVersion: String {
