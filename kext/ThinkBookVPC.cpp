@@ -104,15 +104,27 @@ bool local_thinkbook_VPC::start(IOService *provider) {
 
 IOACPIPlatformDevice *local_thinkbook_VPC::findEC() {
     if (ec) return ec;
+    IOACPIPlatformDevice *fallback = nullptr;
     if (OSDictionary *match = IOService::nameMatching("EC0")) {
         if (OSIterator *it = IOService::getMatchingServices(match)) {
             while (OSObject *o = it->getNextObject()) {
                 IOACPIPlatformDevice *d = OSDynamicCast(IOACPIPlatformDevice, o);
-                if (d && d->validateObject("WEID") == kIOReturnSuccess) { d->retain(); ec = d; break; }
+                if (!d) continue;
+                if (d->validateObject("WEID") == kIOReturnSuccess) { d->retain(); ec = d; break; }
+                if (!fallback && (d->validateObject(kTBECCheckField) == kIOReturnSuccess ||
+                                  d->validateObject("CPUT") == kIOReturnSuccess)) {
+                    d->retain();
+                    fallback = d;
+                }
             }
             it->release();
         }
         match->release();
+    }
+    if (!ec && fallback) {
+        ec = fallback;
+    } else if (fallback) {
+        fallback->release();
     }
     return ec;
 }
@@ -219,63 +231,114 @@ IOReturn local_thinkbook_VPC::evaluate(uint32_t method, uint32_t arg, uint32_t *
 }
 
 // ---------------------------------------------------------------------------
-// EC RAM, read-only
+// EC RAM, read-only (MMIO on G4 Intel, or ACPI EC0 named fields on AMD G6 ADR)
 // ---------------------------------------------------------------------------
+static const char *findFirstECField(IOACPIPlatformDevice *dev, const char *const *names, size_t count) {
+    if (!dev) return nullptr;
+    for (size_t i = 0; i < count; i++) {
+        if (dev->validateObject(names[i]) == kIOReturnSuccess) return names[i];
+    }
+    return nullptr;
+}
+
+static uint8_t normalizeFanByte(UInt32 raw) {
+    if (raw > 255) {
+        UInt32 scaled = (raw + 50) / 100;
+        return scaled > 255 ? 255 : (uint8_t)scaled;
+    }
+    return (uint8_t)raw;
+}
+
 void local_thinkbook_VPC::copyEC(uint8_t *out, uint32_t size) {
+    if (ecState == 2) {
+        volatile uint8_t *vo = out;
+        for (uint32_t i = 0; i < size; i++) vo[i] = 0;
+        IOACPIPlatformDevice *dev = findEC();
+        if (!dev) return;
+        UInt32 v = 0;
+        if (ecCpuField && dev->evaluateInteger(ecCpuField, &v) == kIOReturnSuccess && size > 0xB0)
+            out[0xB0] = (uint8_t)(v & 0xFF);
+        if (ecGpuField && dev->evaluateInteger(ecGpuField, &v) == kIOReturnSuccess && size > 0xB4)
+            out[0xB4] = (uint8_t)(v & 0xFF);
+        if (ecFan1Field && dev->evaluateInteger(ecFan1Field, &v) == kIOReturnSuccess && size > 0x06)
+            out[0x06] = normalizeFanByte(v);
+        if (ecFan2Field && dev->evaluateInteger(ecFan2Field, &v) == kIOReturnSuccess && size > 0xFE)
+            out[0xFE] = normalizeFanByte(v);
+        return;
+    }
     // The ACPI field is ByteAcc, so read it a byte at a time like the firmware does.
     volatile const uint8_t *p = (volatile const uint8_t *)ecMap->getVirtualAddress();
     for (uint32_t i = 0; i < size; i++) out[i] = p[i];
 }
 
 IOReturn local_thinkbook_VPC::mapEC() {
-    if (ecState == 1) return kIOReturnSuccess;
+    if (ecState == 1 || ecState == 2) return kIOReturnSuccess;
     if (ecState == -1) return kIOReturnUnsupported;
 
-    // Find the EC device (\_SB.PC00.LPCB.EC0) and read the check field through ACPI.
+    IOACPIPlatformDevice *ecDev = findEC();
+
+    // 1. Try G4 Intel MMIO EC RAM first, guarded by B1DC @ 0xCA layout verification.
     UInt32 expected = 0;
-    bool haveExpected = false;
-    if (OSDictionary *match = IOService::nameMatching("EC0")) {
-        if (OSIterator *it = IOService::getMatchingServices(match)) {
-            while (OSObject *o = it->getNextObject()) {
-                IOACPIPlatformDevice *dev = OSDynamicCast(IOACPIPlatformDevice, o);
-                if (dev && dev->evaluateInteger(kTBECCheckField, &expected) == kIOReturnSuccess) {
-                    haveExpected = true;
-                    break;
-                }
+    bool haveExpected = ecDev && ecDev->evaluateInteger(kTBECCheckField, &expected) == kIOReturnSuccess && expected != 0;
+    if (haveExpected) {
+        ecDesc = IOMemoryDescriptor::withPhysicalAddress(kTBECBase, kTBECSize, kIODirectionIn);
+        if (ecDesc) ecMap = ecDesc->map(kIOMapReadOnly | kIOMapInhibitCache);
+        if (ecMap) {
+            uint8_t buf[kTBECSize];
+            volatile const uint8_t *p = (volatile const uint8_t *)ecMap->getVirtualAddress();
+            for (uint32_t i = 0; i < kTBECSize; i++) buf[i] = p[i];
+            UInt32 got = (UInt32)buf[kTBECCheckOffset] | ((UInt32)buf[kTBECCheckOffset + 1] << 8);
+            if (got == (expected & 0xFFFF)) {
+                LOG("EC RAM: mapped 0x%llx (+0x%x), check %s=0x%x ok", kTBECBase, kTBECSize, kTBECCheckField, got);
+                setProperty("ECSource", "mmio");
+                ecState = 1;
+                return kIOReturnSuccess;
             }
-            it->release();
+            LOG("EC RAM: MMIO layout check failed (%s ACPI=0x%x mapped=0x%x); trying ACPI EC0 fields",
+                kTBECCheckField, expected, got);
+            OSSafeReleaseNULL(ecMap);
+            OSSafeReleaseNULL(ecDesc);
+        } else {
+            OSSafeReleaseNULL(ecDesc);
         }
-        match->release();
-    }
-    if (!haveExpected || expected == 0) {
-        LOG("EC RAM: no %s field to check against; not mapping", kTBECCheckField);
-        ecState = -1;
-        return kIOReturnUnsupported;
+    } else {
+        LOG("EC RAM: no %s field for MMIO check; trying ACPI EC0 fields", kTBECCheckField);
     }
 
-    ecDesc = IOMemoryDescriptor::withPhysicalAddress(kTBECBase, kTBECSize, kIODirectionIn);
-    if (ecDesc) ecMap = ecDesc->map(kIOMapReadOnly | kIOMapInhibitCache);
-    if (!ecMap) {
-        OSSafeReleaseNULL(ecDesc);
-        LOG("EC RAM: map failed");
-        ecState = -1;
-        return kIOReturnNoMemory;
+    // 2. Fallback: read-only ACPI EC0 named fields (safe on AMD Dragon Range / G6 ADR).
+    static const char *const kCpuNames[]  = {"CPUT", "CTMP", "TMP0", "CPUS"};
+    static const char *const kGpuNames[]  = {"GPUT", "GTMP", "TMP1", "GPUS"};
+    static const char *const kFan1Names[] = {"FANS", "FAN1", "SPD1", "FSPD", "RPM1", "SFN1"};
+    static const char *const kFan2Names[] = {"FA2S", "FAN2", "SPD2", "FSP2", "RPM2", "SFN2"};
+    ecCpuField  = findFirstECField(ecDev, kCpuNames,  sizeof(kCpuNames)  / sizeof(kCpuNames[0]));
+    ecGpuField  = findFirstECField(ecDev, kGpuNames,  sizeof(kGpuNames)  / sizeof(kGpuNames[0]));
+    ecFan1Field = findFirstECField(ecDev, kFan1Names, sizeof(kFan1Names) / sizeof(kFan1Names[0]));
+    ecFan2Field = findFirstECField(ecDev, kFan2Names, sizeof(kFan2Names) / sizeof(kFan2Names[0]));
+
+    if (ecCpuField || ecGpuField || ecFan1Field || ecFan2Field) {
+        UInt32 c = 0, g = 0, f1 = 0, f2 = 0;
+        if (ecCpuField)  ecDev->evaluateInteger(ecCpuField,  &c);
+        if (ecGpuField)  ecDev->evaluateInteger(ecGpuField,  &g);
+        if (ecFan1Field) ecDev->evaluateInteger(ecFan1Field, &f1);
+        if (ecFan2Field) ecDev->evaluateInteger(ecFan2Field, &f2);
+        LOG("EC ACPI fields: cpu=%s(%u) gpu=%s(%u) fan1=%s(%u) fan2=%s(%u)",
+            ecCpuField ? ecCpuField : "-", c,
+            ecGpuField ? ecGpuField : "-", g,
+            ecFan1Field ? ecFan1Field : "-", f1,
+            ecFan2Field ? ecFan2Field : "-", f2);
+        setProperty("ECSource", "acpi");
+        if (ecCpuField)  setProperty("ECCpuField", ecCpuField);
+        if (ecGpuField)  setProperty("ECGpuField", ecGpuField);
+        if (ecFan1Field) setProperty("ECFan1Field", ecFan1Field);
+        if (ecFan2Field) setProperty("ECFan2Field", ecFan2Field);
+        ecState = 2;
+        return kIOReturnSuccess;
     }
 
-    uint8_t buf[kTBECSize];
-    copyEC(buf, kTBECSize);
-    UInt32 got = (UInt32)buf[kTBECCheckOffset] | ((UInt32)buf[kTBECCheckOffset + 1] << 8);
-    if (got != (expected & 0xFFFF)) {
-        LOG("EC RAM: layout check failed (%s ACPI=0x%x mapped=0x%x); not using it",
-            kTBECCheckField, expected, got);
-        OSSafeReleaseNULL(ecMap);
-        OSSafeReleaseNULL(ecDesc);
-        ecState = -1;
-        return kIOReturnUnsupported;
-    }
-    LOG("EC RAM: mapped 0x%llx (+0x%x), check %s=0x%x ok", kTBECBase, kTBECSize, kTBECCheckField, got);
-    ecState = 1;
-    return kIOReturnSuccess;
+    LOG("EC RAM: neither MMIO nor known ACPI EC0 sensor fields found");
+    setProperty("ECSource", "unsupported");
+    ecState = -1;
+    return kIOReturnUnsupported;
 }
 
 IOReturn local_thinkbook_VPC::readEC(uint8_t *out, uint32_t size) {

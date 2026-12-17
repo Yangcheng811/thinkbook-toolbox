@@ -2,8 +2,11 @@
 
 **English** | [简体中文](README.md)
 
-A Lenovo Vantage replacement for the **ThinkBook 16p G4 IRH (21J8)** running macOS Tahoe
+A Lenovo Vantage replacement for the **ThinkBook 16p G4 IRH (21J8)** and **ThinkBook 16p 2025 G6 ADR (21U0, AMD Ryzen 9 8945HX)** running macOS Tahoe
 through OpenCore. It lives in the menu bar.
+
+> [!NOTE]
+> **ThinkBook 16p 2025 G6 ADR (`21U0`) Support**: `ThinkBookVPC.kext` preserves G4 Intel MMIO (`0xFE0B0400`) detection and adds a read-only ACPI `EC0` named-field fallback (`CPUT`/`GPUT`/`FANS`/`FA2S`) for AMD Dragon Range systems, alongside `acpi/SSDT-KBC0-MicMute.aml` for `\_SB.PCI0.LPC0.KBC0`. Verified on macOS 26.7.4 Tahoe (power modes `DYTC v5`, conservation mode, rapid charge, always-on USB, Fn lock, 4-level keyboard backlight, CPU/GPU temps, dual fan RPM, and speaker tuning; do not install the G4-only speaker/mic drivers on G6 ADR). Adaptation assisted by **Gemini Antigravity**.
 
 > [!CAUTION]
 > **Using the NullMoth (1401) NVIDIA driver?** As of December 2026, users in Chinese Hackintosh
@@ -35,8 +38,7 @@ through OpenCore. It lives in the menu bar.
    - Reboot.
 3. **App:** drag **ThinkBook Toolbox** to Applications and open it. It isn't notarised: if macOS
    blocks it, right-click → Open.
-4. **Optional, for the F4 mic-mute key:** copy `SSDT-PS2K-MicMute.aml` to `EFI/OC/ACPI/` and add
-   it under `ACPI → Add`.
+4. **Optional, for the F4 mic-mute key:** copy `SSDT-PS2K-MicMute.aml` (Intel G4: `\_SB.PC00.LPCB.PS2K`) or `SSDT-KBC0-MicMute.aml` (AMD G6 ADR: `\_SB.PCI0.LPC0.KBC0`) to `EFI/OC/ACPI/` and add it under `ACPI → Add`.
 
 Your macOS account must be an administrator. The DMG's *READ ME FIRST.txt* has the same steps.
 

@@ -64,10 +64,14 @@ private:
     uint32_t vpcEventCount = 0;
     void publishState();
 
-    // EC RAM (mapped lazily, read-only, uncached)
+    // EC RAM (mapped lazily, read-only, uncached) or ACPI EC0 named-field fallback
     IOMemoryDescriptor *ecDesc = nullptr;
     IOMemoryMap *ecMap = nullptr;
-    int ecState = 0;   // 0 untested, 1 verified, -1 refused
+    int ecState = 0;   // 0 untested, 1 MMIO verified, 2 ACPI EC0 fields, -1 refused
+    const char *ecCpuField = nullptr;
+    const char *ecGpuField = nullptr;
+    const char *ecFan1Field = nullptr;
+    const char *ecFan2Field = nullptr;
     IOReturn mapEC();
     void copyEC(uint8_t *out, uint32_t size);
 };

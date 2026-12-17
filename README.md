@@ -4,7 +4,10 @@
 
 [English](README.en.md) | **简体中文**
 
-适用于 **ThinkBook 16p G4 IRH (21J8)** 的 MacOS版 Lenovo Vantage 替代品
+适用于 **ThinkBook 16p G4 IRH (21J8)** 与 **ThinkBook 16p 2025 G6 ADR (21U0, AMD Ryzen 9 8945HX)** 的 macOS 版 Lenovo Vantage 替代品
+
+> [!NOTE]
+> **ThinkBook 16p 2025 G6 ADR (`21U0`) 适配说明**：`ThinkBookVPC.kext` 在保留 G4 Intel MMIO 校验逻辑的前提下，新增了只读 AMD `EC0` ACPI 命名字段回退（`CPUT`/`GPUT`/`FANS`/`FA2S`），并在 `acpi/` 提供适用于 AMD `\_SB.PCI0.LPC0.KBC0` 路径的 `SSDT-KBC0-MicMute.aml`。实机验证于 macOS 26.7.4 Tahoe（性能模式 `DYTC v5`、80% 养护充电、快充、USB 常供电、Fn 锁、4 档键盘背光、温度与双风扇转速及扬声器调校均正常工作；本机请勿在「驱动」页安装 G4 专属声卡/麦克风驱动）。本适配由 **Gemini 反重力（Google Antigravity）** 协助完成。
 
 > [!important]
 > 如果你也有ThinkBook 16p的其它版本（如G5 2025款），欢迎随时在此贡献您的扬声器和麦克风驱动适配，为广大thinkbook用户出一份力
@@ -37,8 +40,7 @@
    - 重启。
 3. **应用：** 把 **ThinkBook Toolbox** 拖到“应用程序”文件夹并打开。应用未经公证，如果被 macOS
    拦截，请右键点按 → 打开。
-4. **可选，让 F4 麦克风静音键可用：** 把 `SSDT-PS2K-MicMute.aml` 复制到 `EFI/OC/ACPI/`，并在
-   `ACPI → Add` 中添加。
+4. **可选，让 F4 麦克风静音键可用：** 将 `SSDT-PS2K-MicMute.aml`（Intel G4：`\_SB.PC00.LPCB.PS2K`）或 `SSDT-KBC0-MicMute.aml`（AMD G6 ADR：`\_SB.PCI0.LPC0.KBC0`）复制到 `EFI/OC/ACPI/`，并在 `ACPI → Add` 中添加。
 
 macOS 账户必须是管理员。DMG 里的 *READ ME FIRST.txt* 也有同样的步骤。
 
