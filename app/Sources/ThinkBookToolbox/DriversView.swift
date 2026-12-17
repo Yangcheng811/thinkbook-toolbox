@@ -621,7 +621,11 @@ struct DriversView: View {
         if let rel = model.selectedRelease {
             LabeledContent("SHA-256 verification") {
                 if let sha = rel.expectedSHA256 {
-                    Label(String(sha.prefix(16)) + "…", systemImage: "checkmark.shield.fill")
+                    Label("ZIP " + String(sha.prefix(16)) + "…", systemImage: "checkmark.shield.fill")
+                        .font(.system(.callout, design: .monospaced))
+                        .foregroundStyle(.green)
+                } else if let sha = rel.expectedEFITreeSHA256 {
+                    Label("EFI " + String(sha.prefix(16)) + "…", systemImage: "checkmark.shield.fill")
                         .font(.system(.callout, design: .monospaced))
                         .foregroundStyle(.green)
                 } else if rel.sha256AssetURL != nil {
@@ -631,6 +635,12 @@ struct DriversView: View {
                     Label("No SHA-256 checksum (install blocked)", systemImage: "xmark.shield.fill")
                         .foregroundStyle(.red)
                 }
+            }
+            if rel.isDeprecated {
+                Label("Deprecated version with known critical bugs; choose a newer release instead.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
             }
         }
 
@@ -775,7 +785,8 @@ struct DriversView: View {
     private func releaseLabel(_ rel: EFIRelease, isLatest: Bool) -> String {
         var parts = [rel.tag]
         if isLatest { parts.append(L("latest")) }
-        if rel.isPrerelease { parts.append(L("Pre-release")) }
+        if rel.isDeprecated { parts.append(L("Deprecated")) }
+        else if rel.isPrerelease { parts.append(L("Pre-release")) }
         if let dt = rel.formattedPublishedDateTime { parts.append(dt) }
         return parts.joined(separator: " · ")
     }

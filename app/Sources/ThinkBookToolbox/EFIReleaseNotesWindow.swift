@@ -147,7 +147,9 @@ private struct EFIReleaseNotesView: View {
                                 } else if isLatestInChannel(rel) {
                                     badge(L("Latest"), color: .blue)
                                 }
-                                if rel.isPrerelease {
+                                if rel.isDeprecated {
+                                    badge(L("Deprecated"), color: .red)
+                                } else if rel.isPrerelease {
                                     badge(L("Pre-release"), color: .orange)
                                 }
                             }
@@ -203,7 +205,9 @@ private struct EFIReleaseNotesView: View {
                     } else if isLatestInChannel(rel) {
                         badge(L("Latest"), color: .blue)
                     }
-                    if rel.isPrerelease {
+                    if rel.isDeprecated {
+                        badge(L("Deprecated"), color: .red)
+                    } else if rel.isPrerelease {
                         badge(L("Pre-release"), color: .orange)
                     }
                     Spacer()
@@ -215,17 +219,20 @@ private struct EFIReleaseNotesView: View {
                             .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
-                    Label("\(rel.zipName) (\(ByteCountFormatter.string(fromByteCount: rel.zipSize, countStyle: .file)))",
-                          systemImage: "doc.zipper")
+                    let sizeText = rel.zipSize > 0
+                        ? "\(rel.zipName) (\(ByteCountFormatter.string(fromByteCount: rel.zipSize, countStyle: .file)))"
+                        : rel.zipName
+                    Label(sizeText, systemImage: "doc.zipper")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
 
-                if let sha = rel.expectedSHA256 {
+                if let sha = rel.primaryChecksum {
+                    let shaLabel = rel.expectedSHA256 != nil ? "ZIP SHA-256:" : "EFI Tree SHA-256:"
                     HStack(spacing: 8) {
-                        Label("SHA-256:", systemImage: "checkmark.shield.fill")
+                        Label(shaLabel, systemImage: "checkmark.shield.fill")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.green)
                         Text(sha)
@@ -273,6 +280,9 @@ private struct EFIReleaseNotesView: View {
             HStack {
                 Button("Open on GitHub") {
                     NSWorkspace.shared.open(rel.htmlURL)
+                }
+                Button("VERSIONS.md") {
+                    NSWorkspace.shared.open(EFIUpdater.versionsPageURL)
                 }
                 Spacer()
                 Button("Select This Version") {

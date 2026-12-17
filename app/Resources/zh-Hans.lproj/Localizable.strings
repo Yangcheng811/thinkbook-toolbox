@@ -412,3 +412,9 @@
 "No release notes provided." = "该版本未提供更新日志。";
 "Open on GitHub" = "在 GitHub 打开";
 "Select This Version" = "选择此版本";
+"Deprecated" = "已废弃";
+"Deprecated version with known critical bugs; choose a newer release instead." = "该历史版本存在已知严重问题，已废弃，建议选择更新版本。";
+"Verifying ZIP SHA-256 checksum…" = "正在校验 ZIP SHA-256…";
+"ZIP SHA-256 verified (%@…)." = "ZIP SHA-256 校验通过（%@…）。";
+"Verifying EFI Tree SHA-256…" = "正在校验 EFI 目录树 SHA-256…";
+"EFI Tree SHA-256 verified (%@…)." = "EFI 目录树 SHA-256 校验通过（%@…）。";

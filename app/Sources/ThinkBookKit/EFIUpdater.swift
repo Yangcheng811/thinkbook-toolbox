@@ -47,6 +47,7 @@ public struct EFIRelease: Identifiable, Equatable, Sendable {
     public let version: String
     public let channel: EFIChannel
     public let isPrerelease: Bool
+    public let isDeprecated: Bool
     public let notes: String
     public let publishedAt: String?
     public let publishedDate: Date?
@@ -54,11 +55,16 @@ public struct EFIRelease: Identifiable, Equatable, Sendable {
     public let zipName: String
     public let zipSize: Int64
     public let expectedSHA256: String?
+    public let expectedEFITreeSHA256: String?
     public let sha256AssetURL: URL?
     public let htmlURL: URL
 
     public var hasChecksumSource: Bool {
-        expectedSHA256 != nil || sha256AssetURL != nil
+        expectedSHA256 != nil || expectedEFITreeSHA256 != nil || sha256AssetURL != nil
+    }
+
+    public var primaryChecksum: String? {
+        expectedSHA256 ?? expectedEFITreeSHA256
     }
 
     public var formattedPublishedDateTime: String? {
@@ -102,6 +108,7 @@ public struct LocalEFIVerification: Equatable, Sendable {
     public let fileName: String
     public let fileSize: Int64
     public let actualSHA256: String
+    public let actualEFITreeSHA256: String?
     public let checksumStatus: ChecksumStatus
     public let structureValid: Bool
     public let structureError: String?
@@ -153,6 +160,8 @@ public enum EFIUpdateError: Error, CustomStringConvertible {
 
 public enum EFIUpdater {
     public static let repo = "Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh"
+    public static let versionsMarkdownURL = URL(string: "https://raw.githubusercontent.com/\(repo)/main/VERSIONS.md")!
+    public static let versionsPageURL = URL(string: "https://github.com/\(repo)/blob/main/VERSIONS.md")!
     public static let versionFileName = ".thinkbook-efi-version"
     public static let autoCheckDefaultsKey = "autoCheckEFIUpdates"
 
@@ -249,9 +258,77 @@ public enum EFIUpdater {
         return try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys])
     }
 
-    // MARK: - Check GitHub Releases (latest + previous versions)
+    // MARK: - Check GitHub Releases + VERSIONS.md Archive
 
     public static func check(channel: EFIChannel, efi: EFIPartition? = nil) async throws -> EFICheckResult {
+        async let releasesTask = fetchGitHubReleases()
+        async let versionsTask = fetchVersionsMarkdown()
+
+        var releaseByTag: [String: EFIRelease] = [:]
+        var releaseError: Error?
+        do {
+            for r in try await releasesTask { releaseByTag[r.tag] = r }
+        } catch {
+            releaseError = error
+        }
+
+        let markdownReleases = (try? await versionsTask) ?? []
+        if releaseByTag.isEmpty && markdownReleases.isEmpty, let err = releaseError {
+            throw err
+        }
+
+        // Merge GitHub Releases (latest binary assets + ZIP SHA-256) with VERSIONS.md (all historical versions + EFI tree SHA-256 + bilingual notes)
+        var mergedByTag = releaseByTag
+        for md in markdownReleases {
+            if let gh = mergedByTag[md.tag] {
+                mergedByTag[md.tag] = EFIRelease(
+                    tag: gh.tag,
+                    version: gh.version,
+                    channel: gh.channel,
+                    isPrerelease: gh.isPrerelease || md.isPrerelease,
+                    isDeprecated: md.isDeprecated,
+                    notes: !gh.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? gh.notes : md.notes,
+                    publishedAt: gh.publishedAt ?? md.publishedAt,
+                    publishedDate: gh.publishedDate ?? md.publishedDate,
+                    zipURL: gh.zipURL,
+                    zipName: gh.zipName,
+                    zipSize: gh.zipSize,
+                    expectedSHA256: gh.expectedSHA256,
+                    expectedEFITreeSHA256: md.expectedEFITreeSHA256,
+                    sha256AssetURL: gh.sha256AssetURL,
+                    htmlURL: gh.htmlURL
+                )
+            } else {
+                mergedByTag[md.tag] = md
+            }
+        }
+
+        let allReleases = Array(mergedByTag.values).sorted {
+            if let d0 = $0.publishedDate, let d1 = $1.publishedDate, d0 != d1 { return d0 > d1 }
+            return isNewer($0.version, than: $1.version)
+        }
+
+        let channelReleases = allReleases
+            .filter { $0.channel == channel }
+            .sorted { isNewer($0.version, than: $1.version) }
+
+        let stableLatest = channelReleases.first { !$0.isPrerelease && !$0.isDeprecated }
+        guard let latest = stableLatest ?? channelReleases.first else {
+            throw EFIUpdateError.noRelease(channel)
+        }
+        let installed = installedVersion(efi: efi, channel: channel)
+        let higher = installed.map { isNewer(latest.version, than: $0) } ?? false
+        return EFICheckResult(
+            latest: latest,
+            releases: channelReleases,
+            allChannelReleases: allReleases,
+            installedVersion: installed,
+            updateAvailable: installed == nil || higher,
+            isHigherVersion: higher
+        )
+    }
+
+    private static func fetchGitHubReleases() async throws -> [EFIRelease] {
         var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=100")!)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("ThinkBookToolbox/\(Updater.currentVersion)", forHTTPHeaderField: "User-Agent")
@@ -266,7 +343,7 @@ public enum EFIUpdater {
         }
 
         let iso = ISO8601DateFormatter()
-        var allReleases: [EFIRelease] = []
+        var out: [EFIRelease] = []
         for item in list {
             if (item["draft"] as? Bool) == true { continue }
             guard let tag = item["tag_name"] as? String else { continue }
@@ -297,11 +374,12 @@ public enum EFIUpdater {
             let pubDate = pubRaw.flatMap { iso.date(from: $0) }
             let publishedAt = pubRaw.map { String($0.prefix(10)) }
             let version = normalizeVersion(tag)
-            allReleases.append(EFIRelease(
+            out.append(EFIRelease(
                 tag: tag,
                 version: version,
                 channel: releaseChannel,
                 isPrerelease: isPre,
+                isDeprecated: false,
                 notes: item["body"] as? String ?? "",
                 publishedAt: publishedAt,
                 publishedDate: pubDate,
@@ -309,31 +387,138 @@ public enum EFIUpdater {
                 zipName: zipName,
                 zipSize: size,
                 expectedSHA256: expectedSHA,
+                expectedEFITreeSHA256: nil,
                 sha256AssetURL: shaAssetURL,
                 htmlURL: htmlURL
             ))
         }
+        return out
+    }
 
-        allReleases.sort { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
+    private static func fetchVersionsMarkdown() async throws -> [EFIRelease] {
+        var req = URLRequest(url: versionsMarkdownURL)
+        req.setValue("ThinkBookToolbox/\(Updater.currentVersion)", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 20
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { return [] }
+        let markdown = String(decoding: data, as: UTF8.self)
+        return parseVersionsMarkdown(markdown)
+    }
 
-        let channelReleases = allReleases
-            .filter { $0.channel == channel }
-            .sorted { isNewer($0.version, than: $1.version) }
+    /// Parses structured `<!-- tb-efi: ... -->` entries and their Markdown changelogs from VERSIONS.md.
+    public static func parseVersionsMarkdown(_ markdown: String) -> [EFIRelease] {
+        let lines = markdown.components(separatedBy: .newlines)
+        let iso = ISO8601DateFormatter()
+        var results: [EFIRelease] = []
 
-        let stableLatest = channelReleases.first { !$0.isPrerelease }
-        guard let latest = stableLatest ?? channelReleases.first else {
-            throw EFIUpdateError.noRelease(channel)
+        var i = 0
+        while i < lines.count {
+            let line = lines[i].trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("<!-- tb-efi:"), line.hasSuffix("-->") {
+                let inner = line
+                    .dropFirst("<!-- tb-efi:".count)
+                    .dropLast("-->".count)
+                    .trimmingCharacters(in: .whitespaces)
+                var kv: [String: String] = [:]
+                for token in inner.split(separator: " ") {
+                    let parts = token.split(separator: "=", maxSplits: 1)
+                    if parts.count == 2 { kv[String(parts[0])] = String(parts[1]) }
+                }
+
+                // Collect changelog lines until the next section heading or horizontal rule
+                var bodyLines: [String] = []
+                var j = i + 1
+                while j < lines.count {
+                    let next = lines[j]
+                    let trimmed = next.trimmingCharacters(in: .whitespaces)
+                    if trimmed.hasPrefix("## ") || trimmed.hasPrefix("### ") || trimmed == "---" || trimmed.hasPrefix("<!-- tb-efi:") {
+                        break
+                    }
+                    // Skip redundant metadata bullet lines already displayed in the window header
+                    if trimmed.hasPrefix("- **更新时间") || trimmed.hasPrefix("- **下载") || trimmed.hasPrefix("- **EFI Tree SHA-256") {
+                        j += 1
+                        continue
+                    }
+                    bodyLines.append(next)
+                    j += 1
+                }
+                i = j
+
+                guard let tag = kv["tag"],
+                      let zipStr = kv["zip"],
+                      let zipURL = URL(string: zipStr) else { continue }
+                let channel: EFIChannel = (kv["channel"] == "hybrid" || tag.lowercased().contains("igpu")) ? .hybrid : .discrete
+                let isPre = kv["prerelease"] == "true"
+                let isDep = kv["deprecated"] == "true"
+                let pubRaw = kv["published"]
+                let pubDate = pubRaw.flatMap { iso.date(from: $0) }
+                let publishedAt = pubRaw.map { String($0.prefix(10)) }
+                let efiTreeSHA = kv["efi_sha256"].flatMap(parseSHA256)
+                let zipSHA = kv["zip_sha256"].flatMap(parseSHA256)
+                let notes = bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                let htmlURL = URL(string: "https://github.com/\(repo)/tree/\(tag)") ?? versionsPageURL
+
+                results.append(EFIRelease(
+                    tag: tag,
+                    version: normalizeVersion(tag),
+                    channel: channel,
+                    isPrerelease: isPre,
+                    isDeprecated: isDep,
+                    notes: notes,
+                    publishedAt: publishedAt,
+                    publishedDate: pubDate,
+                    zipURL: zipURL,
+                    zipName: zipURL.lastPathComponent,
+                    zipSize: 0,
+                    expectedSHA256: zipSHA,
+                    expectedEFITreeSHA256: efiTreeSHA,
+                    sha256AssetURL: nil,
+                    htmlURL: htmlURL
+                ))
+            } else {
+                i += 1
+            }
         }
-        let installed = installedVersion(efi: efi, channel: channel)
-        let higher = installed.map { isNewer(latest.version, than: $0) } ?? false
-        return EFICheckResult(
-            latest: latest,
-            releases: channelReleases,
-            allChannelReleases: allReleases,
-            installedVersion: installed,
-            updateAvailable: installed == nil || higher,
-            isHigherVersion: higher
-        )
+        return results
+    }
+
+    // MARK: - Deterministic EFI Tree SHA-256
+
+    /// Computes a deterministic SHA-256 over all regular files inside `efiRoot` sorted by UTF-8 relative path.
+    /// Matches the `EFI Tree SHA-256` values published in VERSIONS.md regardless of ZIP compression headers.
+    public static func efiTreeSHA256(at efiRoot: URL) throws -> String {
+        let fm = FileManager.default
+        let rootPath = efiRoot.standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard let enumerator = fm.enumerator(
+            at: efiRoot.standardizedFileURL,
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey]
+        ) else {
+            throw EFIUpdateError.invalidArchive("cannot enumerate EFI directory")
+        }
+
+        var entries: [(rel: String, url: URL)] = []
+        for case let fileURL as URL in enumerator {
+            let values = try fileURL.resourceValues(forKeys: [.isRegularFileKey])
+            guard values.isRegularFile == true else { continue }
+            let name = fileURL.lastPathComponent
+            if name == ".DS_Store" || name.hasPrefix("._") || name == versionFileName { continue }
+            let full = fileURL.standardizedFileURL.path
+            guard full.hasPrefix(prefix) else { continue }
+            let rel = String(full.dropFirst(prefix.count))
+            entries.append((rel, fileURL))
+        }
+
+        entries.sort { $0.rel.utf8.lexicographicallyPrecedes($1.rel.utf8) }
+
+        var outer = SHA256()
+        for entry in entries {
+            let fileHash = try sha256(entry.url)
+            let line = "\(entry.rel)\n\(fileHash)\n"
+            outer.update(data: Data(line.utf8))
+        }
+        return outer.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: - Local Archive & Structural Verification
@@ -404,36 +589,16 @@ public enum EFIUpdater {
         let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
         let actual = try sha256(url)
 
-        // 1. Checksum verification priority: manual SHA-256 > explicit/adjacent .sha256 sidecar > official GitHub releases
-        var status: LocalEFIVerification.ChecksumStatus = .unverified
-        var matchedOfficialChannel: EFIChannel?
-
-        if let manualRaw = manualSHA256, !manualRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if let expected = parseSHA256(manualRaw) {
-                status = (expected == actual) ? .matchedManual : .mismatch(expected: expected)
-            } else {
-                status = .mismatch(expected: manualRaw.trimmingCharacters(in: .whitespacesAndNewlines))
-            }
-        } else if let sidecar = sidecarURL ?? findAdjacentSidecar(for: url),
-                  let text = try? String(contentsOf: sidecar, encoding: .utf8),
-                  let expected = parseSHA256(text) {
-            status = (expected == actual)
-                ? .matchedSidecar(fileName: sidecar.lastPathComponent)
-                : .mismatch(expected: expected)
-        } else if let match = knownReleases.first(where: { $0.expectedSHA256 == actual }) {
-            status = .matchedOfficial(tag: match.tag, channel: match.channel)
-            matchedOfficialChannel = match.channel
-        }
-
-        // 2. Structural & OpenCore config validation in a temporary directory
+        // 1. Structural & OpenCore config validation + deterministic EFI tree SHA-256
         let work = fm.temporaryDirectory.appendingPathComponent("ThinkBookToolbox-verify-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: work) }
 
         var structureValid = false
         var structureError: String?
-        var detectedChannel = matchedOfficialChannel
+        var detectedChannel: EFIChannel?
         var kextCount = 0
+        var actualTreeSHA: String?
 
         do {
             try Shell.run("/usr/bin/ditto", ["-x", "-k", url.path, work.path])
@@ -441,12 +606,39 @@ public enum EFIUpdater {
                 throw EFIUpdateError.invalidArchive("EFI/OC/OpenCore.efi or EFI/BOOT/BOOTx64.efi not found")
             }
             let info = try validateEFIStructure(at: efiRoot)
+            actualTreeSHA = try efiTreeSHA256(at: efiRoot)
             structureValid = true
-            detectedChannel = matchedOfficialChannel ?? info.channel
+            detectedChannel = info.channel
             kextCount = info.kextCount
         } catch {
             structureValid = false
             structureError = "\(error)"
+        }
+
+        // 2. Checksum verification priority: manual SHA-256 > explicit/adjacent .sha256 sidecar > official releases (ZIP or EFI tree SHA-256)
+        func matchesDigest(_ expected: String) -> Bool {
+            expected == actual || (actualTreeSHA != nil && expected == actualTreeSHA)
+        }
+
+        var status: LocalEFIVerification.ChecksumStatus = .unverified
+        if let manualRaw = manualSHA256, !manualRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let expected = parseSHA256(manualRaw) {
+                status = matchesDigest(expected) ? .matchedManual : .mismatch(expected: expected)
+            } else {
+                status = .mismatch(expected: manualRaw.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        } else if let sidecar = sidecarURL ?? findAdjacentSidecar(for: url),
+                  let text = try? String(contentsOf: sidecar, encoding: .utf8),
+                  let expected = parseSHA256(text) {
+            status = matchesDigest(expected)
+                ? .matchedSidecar(fileName: sidecar.lastPathComponent)
+                : .mismatch(expected: expected)
+        } else if let match = knownReleases.first(where: { r in
+            (r.expectedSHA256 != nil && r.expectedSHA256 == actual)
+                || (r.expectedEFITreeSHA256 != nil && actualTreeSHA != nil && r.expectedEFITreeSHA256 == actualTreeSHA)
+        }) {
+            status = .matchedOfficial(tag: match.tag, channel: match.channel)
+            detectedChannel = match.channel
         }
 
         return LocalEFIVerification(
@@ -454,6 +646,7 @@ public enum EFIUpdater {
             fileName: url.lastPathComponent,
             fileSize: size,
             actualSHA256: actual,
+            actualEFITreeSHA256: actualTreeSHA,
             checksumStatus: status,
             structureValid: structureValid,
             structureError: structureError,
@@ -626,26 +819,32 @@ public enum EFIUpdater {
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: work) }
 
-        // Resolve mandatory expected SHA-256 before downloading
-        var expectedSHA = release.expectedSHA256
-        if expectedSHA == nil, let shaURL = release.sha256AssetURL {
+        // Resolve mandatory expected SHA-256 (ZIP digest and/or deterministic EFI Tree SHA-256)
+        var expectedZipSHA = release.expectedSHA256
+        if expectedZipSHA == nil, let shaURL = release.sha256AssetURL {
             let shaFile = work.appendingPathComponent("release.sha256")
             try Shell.run("/usr/bin/curl", ["-fsSL", "--retry", "2", "--connect-timeout", "20", "-o", shaFile.path, shaURL.absoluteString])
             if let text = try? String(contentsOf: shaFile, encoding: .utf8) {
-                expectedSHA = parseSHA256(text)
+                expectedZipSHA = parseSHA256(text)
             }
         }
-        guard let wantSHA = expectedSHA else {
+        let expectedTreeSHA = release.expectedEFITreeSHA256
+        guard expectedZipSHA != nil || expectedTreeSHA != nil else {
             throw EFIUpdateError.missingChecksum
         }
 
         let zipPath = work.appendingPathComponent(release.zipName)
-        log(L("Downloading %@ (%@)…", release.tag, ByteCountFormatter.string(fromByteCount: release.zipSize, countStyle: .file)))
+        if release.zipSize > 0 {
+            log(L("Downloading %@ (%@)…", release.tag, ByteCountFormatter.string(fromByteCount: release.zipSize, countStyle: .file)))
+        } else {
+            log(L("Downloading %@…", release.tag))
+        }
         try Shell.run("/usr/bin/curl", ["-fsSL", "--retry", "2", "--connect-timeout", "20", "-o", zipPath.path, release.zipURL.absoluteString])
 
         return try verifyAndInstallZip(
             zipPath: zipPath,
-            expectedSHA256: wantSHA,
+            expectedZipSHA256: expectedZipSHA,
+            expectedEFITreeSHA256: expectedTreeSHA,
             versionTag: release.tag,
             channel: release.channel,
             onto: initialEFI,
@@ -677,7 +876,8 @@ public enum EFIUpdater {
         log(L("Using local EFI archive: %@", verification.fileName))
         return try verifyAndInstallZip(
             zipPath: verification.fileURL,
-            expectedSHA256: verification.actualSHA256,
+            expectedZipSHA256: verification.actualSHA256,
+            expectedEFITreeSHA256: verification.actualEFITreeSHA256,
             versionTag: verification.resolvedVersionTag,
             channel: verification.detectedChannel ?? channel,
             onto: initialEFI,
@@ -688,7 +888,8 @@ public enum EFIUpdater {
 
     private static func verifyAndInstallZip(
         zipPath: URL,
-        expectedSHA256: String,
+        expectedZipSHA256: String?,
+        expectedEFITreeSHA256: String?,
         versionTag: String,
         channel: EFIChannel,
         onto initialEFI: EFIPartition,
@@ -696,15 +897,19 @@ public enum EFIUpdater {
         log: @escaping Log
     ) throws -> URL {
         let fm = FileManager.default
-        guard let want = parseSHA256(expectedSHA256) else { throw EFIUpdateError.missingChecksum }
+        let wantZip = expectedZipSHA256.flatMap(parseSHA256)
+        let wantTree = expectedEFITreeSHA256.flatMap(parseSHA256)
+        guard wantZip != nil || wantTree != nil else { throw EFIUpdateError.missingChecksum }
 
-        // 1. Strict SHA-256 verification immediately before extraction
-        log(L("Verifying SHA-256 checksum…"))
-        let got = try sha256(zipPath)
-        guard got == want else { throw EFIUpdateError.hashMismatch }
-        log(L("SHA-256 verified (%@…).", String(got.prefix(12))))
+        // 1. Strict ZIP SHA-256 verification when provided
+        if let wantZip {
+            log(L("Verifying ZIP SHA-256 checksum…"))
+            let gotZip = try sha256(zipPath)
+            guard gotZip == wantZip else { throw EFIUpdateError.hashMismatch }
+            log(L("ZIP SHA-256 verified (%@…).", String(gotZip.prefix(12))))
+        }
 
-        // 2. Extract and strictly validate EFI structure
+        // 2. Extract and strictly validate EFI structure + deterministic EFI Tree SHA-256
         let extractDir = work.appendingPathComponent("extract", isDirectory: true)
         try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
         log(L("Extracting EFI archive…"))
@@ -713,6 +918,12 @@ public enum EFIUpdater {
             throw EFIUpdateError.invalidArchive("EFI/OC/OpenCore.efi or EFI/BOOT/BOOTx64.efi not found")
         }
         let info = try validateEFIStructure(at: extractedEFI)
+        if let wantTree {
+            log(L("Verifying EFI Tree SHA-256…"))
+            let gotTree = try efiTreeSHA256(at: extractedEFI)
+            guard gotTree == wantTree else { throw EFIUpdateError.hashMismatch }
+            log(L("EFI Tree SHA-256 verified (%@…).", String(gotTree.prefix(12))))
+        }
         log(L("Verified OpenCore EFI structure (%ld enabled kexts, %@).", info.kextCount, info.channel.title))
 
         // 3. Mount EFI automatically if needed
