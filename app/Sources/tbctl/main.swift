@@ -17,6 +17,7 @@ tbctl — ThinkBook toolbox command line
   tbctl screenshot-keys [on|off]                F10 = area to clipboard (⌘⇧S), PrtSc (F13) = screenshot toolbar
   tbctl ec [watch [seconds]]                    EC RAM dump (kext 1.2+); watch highlights bytes that change
   tbctl drivers [--report]                      hardware & driver status (or Markdown report), EFI partitions
+  tbctl efi-check [discrete|hybrid]             check GitHub Releases for OpenCore EFI updates (G6 ADR)
   tbctl speakers-plan <config.plist> [out.plist] dry run of the speaker config merge
   tbctl speakers-install <mounted-EFI> [SimpleHDA.kext]   install the speaker drivers (asks for your password)
 """
@@ -73,6 +74,34 @@ if cmd == "drivers" {
     }
     print("EFI partitions")
     for e in EFIPartition.list() { print("  \(e.title)\(e.mountPoint.map { " mounted at \($0)" } ?? " not mounted")") }
+    exit(0)
+}
+if cmd == "efi-check" {
+    let g6 = G6ADRDriversStatus.read()
+    let channel: EFIChannel
+    switch args.dropFirst().first?.lowercased() {
+    case "discrete", "main": channel = .discrete
+    case "hybrid", "igpu": channel = .hybrid
+    case nil: channel = EFIChannel.detectedDefault(from: g6)
+    default: fail(usage)
+    }
+    let efi = EFIPartition.list().first
+    let sem = DispatchSemaphore(value: 0)
+    Task {
+        defer { sem.signal() }
+        do {
+            let res = try await EFIUpdater.check(channel: channel, efi: efi)
+            print("Channel     \(channel.title)")
+            print("Installed   \(res.installedVersion.map { "v\($0)" } ?? "not recorded")")
+            print("Latest      \(res.latest.tag)  (\(res.latest.zipName))")
+            if let sha = res.latest.expectedSHA256 { print("SHA-256     \(sha)") }
+            print("Status      \(res.isHigherVersion ? "update available" : (res.installedVersion != nil ? "up to date" : "ready to install"))")
+        } catch {
+            FileHandle.standardError.write("error: \(error)\n".data(using: .utf8)!)
+            exit(1)
+        }
+    }
+    sem.wait()
     exit(0)
 }
 if cmd == "speakers-plan" {

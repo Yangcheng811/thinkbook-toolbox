@@ -154,6 +154,20 @@ struct ToolboxView: View {
                 }
                 .buttonStyle(.plain)
                 .help(L("Version %@ is available", u.version))
+            } else if let efi = model.efiCheck, efi.isHigherVersion {
+                Button {
+                    NSApp.windows.first { $0.className.contains("MenuBarExtra") }?.close()
+                    openWindow(id: "drivers")
+                    NSApp.activate(ignoringOtherApps: true)
+                } label: {
+                    Label("EFI update", systemImage: "arrow.down.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.85)))
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+                .help(L("OpenCore EFI %@ is available", efi.latest.tag))
             } else {
                 Text(verbatim: "v" + Updater.currentVersion)
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)

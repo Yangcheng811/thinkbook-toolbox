@@ -105,12 +105,66 @@ final class ToolboxModel: ObservableObject {
     @Published private(set) var updating = false
     private var dismissedUpdate: String?
     private var updateTimer: Timer?
+    private var efiCheckObserver: NSObjectProtocol?
+
+    // MARK: OpenCore EFI Updates (ThinkBook 16p 2025 G6 ADR)
+
+    public let isG6ADR = G6ADRDriversStatus.read().isG6ADR
+    @Published var autoCheckEFIUpdates: Bool = EFIUpdater.autoCheckEnabled {
+        didSet {
+            EFIUpdater.autoCheckEnabled = autoCheckEFIUpdates
+            if autoCheckEFIUpdates && isG6ADR && efiCheck == nil {
+                checkForEFIUpdates()
+            }
+        }
+    }
+    @Published private(set) var efiCheck: EFICheckResult?
+    @Published private(set) var checkingEFI = false
+    @Published private(set) var efiCheckError: String?
+
+    var hasNewerEFI: Bool { efiCheck?.isHigherVersion == true }
 
     func startUpdateChecks() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.checkForUpdates() }
-        updateTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkForUpdates() }
+        efiCheckObserver = NotificationCenter.default.addObserver(
+            forName: .thinkBookEFICheckUpdated, object: nil, queue: .main
+        ) { [weak self] note in
+            let result = note.object as? EFICheckResult
+            Task { @MainActor in self?.efiCheck = result }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            self?.checkForUpdates()
+            if self?.isG6ADR == true && self?.autoCheckEFIUpdates == true {
+                self?.checkForEFIUpdates()
+            }
+        }
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.checkForUpdates()
+                if self?.isG6ADR == true && self?.autoCheckEFIUpdates == true {
+                    self?.checkForEFIUpdates()
+                }
+            }
+        }
+    }
+
+    func checkForEFIUpdates(channel: EFIChannel? = nil) {
+        guard isG6ADR, !checkingEFI else { return }
+        checkingEFI = true
+        efiCheckError = nil
+        let targetChannel = channel ?? EFIChannel.detectedDefault(from: G6ADRDriversStatus.read())
+        let bootedEFI = EFIPartition.list().first
+        Task { @MainActor in
+            defer { checkingEFI = false }
+            do {
+                efiCheck = try await EFIUpdater.check(channel: targetChannel, efi: bootedEFI)
+            } catch {
+                efiCheckError = "\(error)"
+            }
+        }
+    }
+
+    func syncEFICheckResult(_ result: EFICheckResult?) {
+        efiCheck = result
     }
 
     /// Automatic checks are silent unless they find a release you haven't put off with "Later";

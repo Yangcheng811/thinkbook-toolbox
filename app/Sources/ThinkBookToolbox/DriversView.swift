@@ -5,6 +5,10 @@ import ThinkBookKit
 
 final class Box<T>: @unchecked Sendable { var value: T? }
 
+extension Notification.Name {
+    static let thinkBookEFICheckUpdated = Notification.Name("thinkBookEFICheckUpdated")
+}
+
 @MainActor
 final class DriversModel: ObservableObject {
     @Published var g6 = G6ADRDriversStatus.read()
@@ -19,6 +23,21 @@ final class DriversModel: ObservableObject {
     @Published var error: String?
     @Published var copiedReport = false
 
+    // G6 ADR OpenCore EFI Auto-Updater state
+    @Published var efiChannel: EFIChannel
+    @Published var efiCheck: EFICheckResult?
+    @Published var checkingEFI = false
+    @Published var efiCheckError: String?
+    @Published var lastBackupURL: URL?
+    @Published var showReleaseNotes = false
+    @Published var confirmEFIUpdate = false
+
+    init() {
+        let initialG6 = G6ADRDriversStatus.read()
+        self.g6 = initialG6
+        self.efiChannel = EFIChannel.detectedDefault(from: initialG6)
+    }
+
     func refresh() {
         g6 = G6ADRDriversStatus.read()
         speakers = SpeakerStatus.read()
@@ -26,6 +45,61 @@ final class DriversModel: ObservableObject {
         efis = EFIPartition.list()
         if selectedEFI == nil || !efis.contains(where: { $0.device == selectedEFI }) {
             selectedEFI = efis.first?.device
+        }
+        if let check = efiCheck {
+            let installed = EFIUpdater.installedVersion(efi: efi, channel: efiChannel)
+            let higher = installed.map { EFIUpdater.isNewer(check.latest.version, than: $0) } ?? false
+            efiCheck = EFICheckResult(
+                latest: check.latest,
+                installedVersion: installed,
+                updateAvailable: installed == nil || higher,
+                isHigherVersion: higher
+            )
+            NotificationCenter.default.post(name: .thinkBookEFICheckUpdated, object: efiCheck)
+        }
+    }
+
+    func checkEFIUpdates() {
+        guard !checkingEFI else { return }
+        checkingEFI = true
+        efiCheckError = nil
+        let channel = efiChannel
+        let targetEFI = efi
+        Task { @MainActor in
+            defer { checkingEFI = false }
+            do {
+                let res = try await EFIUpdater.check(channel: channel, efi: targetEFI)
+                efiCheck = res
+                if res.isHigherVersion { showReleaseNotes = true }
+                NotificationCenter.default.post(name: .thinkBookEFICheckUpdated, object: res)
+            } catch {
+                efiCheckError = "\(error)"
+            }
+        }
+    }
+
+    func markLatestAsInstalled() {
+        guard let latest = efiCheck?.latest else { return }
+        EFIUpdater.recordInstalledVersion(latest.version, channel: efiChannel, efi: efi)
+        refresh()
+    }
+
+    func applyEFIUpdate() {
+        guard let release = efiCheck?.latest, let targetEFI = efi else { return }
+        let backupBox = Box<URL>()
+        perform(L("Update OpenCore EFI to %@", release.tag)) { log in
+            backupBox.value = try EFIUpdater.install(release, onto: targetEFI, log: log)
+        } then: { [weak self] in
+            self?.lastBackupURL = backupBox.value
+            self?.showReleaseNotes = false
+            self?.refresh()
+        }
+    }
+
+    func openBackupsFolder() {
+        let target = lastBackupURL ?? EFIUpdater.backupsRoot
+        if FileManager.default.fileExists(atPath: target.path) {
+            NSWorkspace.shared.open(target)
         }
     }
 
@@ -129,14 +203,14 @@ struct DriversView: View {
         Form {
             if model.g6.isG6ADR {
                 g6OverviewSection
-                g6GraphicsSection
-                g6WirelessSection
-                g6AudioSection
-                g6PlatformSection
                 g6EFISection
                 if !model.log.isEmpty || model.error != nil {
                     logSection
                 }
+                g6GraphicsSection
+                g6WirelessSection
+                g6AudioSection
+                g6PlatformSection
             } else {
                 speakersSection
                 micSection
@@ -145,8 +219,22 @@ struct DriversView: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 620, idealWidth: 680, minHeight: 640, idealHeight: 840)
-        .onAppear { model.refresh() }
+        .onAppear {
+            model.refresh()
+            if model.g6.isG6ADR && EFIUpdater.autoCheckEnabled && model.efiCheck == nil {
+                model.checkEFIUpdates()
+            }
+        }
         .disabled(model.busy != nil)
+        .alert(L("Auto-Update OpenCore EFI?"), isPresented: $model.confirmEFIUpdate) {
+            Button(L("Cancel"), role: .cancel) {}
+            Button(L("Update EFI Now")) { model.applyEFIUpdate() }
+        } message: {
+            if let rel = model.efiCheck?.latest, let efi = model.efi {
+                Text(L("Will download %@ from GitHub, back up your current EFI to Documents/ThinkBookToolbox Backups, preserve your SMBIOS (Serial, UUID, MLB, ROM) and boot language, and safely replace EFI/BOOT and EFI/OC on %@. Other OS folders (such as Windows) are not touched.",
+                       rel.tag, efi.title))
+            }
+        }
         .toolbar {
             if let b = model.busy {
                 ToolbarItem(placement: .status) {
@@ -251,26 +339,133 @@ struct DriversView: View {
 
     private var g6EFISection: some View {
         Section {
+            Picker("EFI channel", selection: $model.efiChannel) {
+                ForEach(EFIChannel.allCases) { Text($0.title).tag($0) }
+            }
+            .onChange(of: model.efiChannel) { _ in
+                model.efiCheck = nil
+                model.efiCheckError = nil
+                model.checkEFIUpdates()
+            }
+
             Picker("EFI", selection: $model.selectedEFI) {
                 ForEach(model.efis) { Text($0.title).tag(Optional($0.device)) }
             }
+
+            LabeledContent("Installed EFI") {
+                if let cur = EFIUpdater.installedVersion(efi: model.efi, channel: model.efiChannel) {
+                    Text(verbatim: "v" + cur)
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 8) {
+                        Text("Not recorded yet").foregroundStyle(.secondary)
+                        if let latest = model.efiCheck?.latest {
+                            Button(L("Mark %@ as installed", latest.tag), action: model.markLatestAsInstalled)
+                                .controlSize(.small)
+                        }
+                    }
+                }
+            }
+
+            LabeledContent("Update status") {
+                if model.checkingEFI {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Checking GitHub Releases…").foregroundStyle(.secondary)
+                    }
+                } else if let err = model.efiCheckError {
+                    Label(err, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
+                } else if let check = model.efiCheck {
+                    if check.isHigherVersion {
+                        Label(L("New version %@ available", check.latest.tag), systemImage: "arrow.down.circle.fill")
+                            .foregroundStyle(.blue)
+                    } else if check.installedVersion != nil {
+                        Label(L("Up to date (%@)", check.latest.tag), systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    } else {
+                        Label(L("Latest release: %@", check.latest.tag), systemImage: "info.circle")
+                            .foregroundStyle(.blue)
+                    }
+                } else {
+                    Text("Click Check for EFI Updates").foregroundStyle(.secondary)
+                }
+            }
+
+            if let check = model.efiCheck, !check.latest.notes.isEmpty, (check.isHigherVersion || model.showReleaseNotes) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L("Release notes (%@)", check.latest.tag))
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Button(model.showReleaseNotes ? "Hide" : "Show") {
+                            model.showReleaseNotes.toggle()
+                        }
+                        .controlSize(.small)
+                    }
+                    if model.showReleaseNotes {
+                        ScrollView {
+                            Text((try? AttributedString(markdown: check.latest.notes,
+                                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+                                 ?? AttributedString(check.latest.notes))
+                                .font(.callout)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                                .padding(8)
+                        }
+                        .frame(height: 140)
+                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+            }
+
             if let efi = model.efi {
                 if let mount = efi.mountPoint {
                     LabeledContent("Mounted at") {
-                        Text(mount)
-                            .font(.system(.callout, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Spacer()
-                        Button("Open EFI/OC", action: model.openEFIFolder)
-                        if let cfg = efi.configURL, FileManager.default.fileExists(atPath: cfg.path) {
-                            Button("Reveal config.plist", action: model.revealConfigPlist)
+                        HStack(spacing: 8) {
+                            Text(mount)
+                                .font(.system(.callout, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Button("Open EFI/OC", action: model.openEFIFolder)
+                                .controlSize(.small)
+                            if let cfg = efi.configURL, FileManager.default.fileExists(atPath: cfg.path) {
+                                Button("Reveal config.plist", action: model.revealConfigPlist)
+                                    .controlSize(.small)
+                            }
                         }
                     }
                 } else {
-                    LabeledContent("Not mounted") {
+                    LabeledContent("Partition") {
                         Button("Mount EFI…", action: model.mount)
+                            .controlSize(.small)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    if let check = model.efiCheck, !check.latest.notes.isEmpty, !check.isHigherVersion && !model.showReleaseNotes {
+                        Button("Release Notes") { model.showReleaseNotes = true }
+                    }
+                    if model.lastBackupURL != nil {
+                        Button("Open Backup", action: model.openBackupsFolder)
+                    }
+                    Spacer()
+                    Button("Check for EFI Updates", action: model.checkEFIUpdates)
+                        .disabled(model.checkingEFI)
+                    if let check = model.efiCheck {
+                        if check.isHigherVersion {
+                            Button(L("Auto-Update EFI (%@)…", check.latest.tag)) {
+                                model.confirmEFIUpdate = true
+                            }
+                            .buttonStyle(.borderedProminent)
+                        } else {
+                            Button(L("Install %@…", check.latest.tag)) {
+                                model.confirmEFIUpdate = true
+                            }
+                        }
                     }
                 }
             } else {
@@ -278,7 +473,22 @@ struct DriversView: View {
                     .foregroundStyle(.secondary)
             }
         } header: {
-            Label("OpenCore EFI", systemImage: "internaldrive")
+            HStack {
+                Label("OpenCore EFI & Updates", systemImage: "internaldrive")
+                Spacer()
+                if let check = model.efiCheck {
+                    if check.isHigherVersion {
+                        Label(L("%@ available", check.latest.tag), systemImage: "arrow.down.circle.fill")
+                            .foregroundStyle(.blue)
+                    } else if check.installedVersion != nil {
+                        Label("Up to date", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    }
+                }
+            }
+        } footer: {
+            Text("Checks GitHub Releases for higher EFI versions. Auto-Update verifies SHA-256, backs up your current EFI to Documents/ThinkBookToolbox Backups, preserves your SMBIOS (Serial/UUID/MLB/ROM), and safely swaps only EFI/BOOT and EFI/OC.")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
