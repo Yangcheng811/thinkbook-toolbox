@@ -16,7 +16,7 @@ tbctl — ThinkBook toolbox command line
   tbctl led speaker|mic on|off                  set a mute-key light
   tbctl screenshot-keys [on|off]                F10 = area to clipboard (⌘⇧S), PrtSc (F13) = screenshot toolbar
   tbctl ec [watch [seconds]]                    EC RAM dump (kext 1.2+); watch highlights bytes that change
-  tbctl drivers                                 speaker + microphone driver status, EFI partitions
+  tbctl drivers [--report]                      hardware & driver status (or Markdown report), EFI partitions
   tbctl speakers-plan <config.plist> [out.plist] dry run of the speaker config merge
   tbctl speakers-install <mounted-EFI> [SimpleHDA.kext]   install the speaker drivers (asks for your password)
 """
@@ -54,8 +54,23 @@ if cmd == "screenshot-keys" {
     exit(0)
 }
 if cmd == "drivers" {
-    printChecks("Speakers", SpeakerStatus.read().checks)
-    printChecks("Microphone", MicStatus.read().checks)
+    let g6 = G6ADRDriversStatus.read()
+    if args.dropFirst().first == "--report" {
+        print(g6.diagnosticReport())
+        exit(0)
+    }
+    if g6.isG6ADR {
+        print("ThinkBook 16p 2025 (G6 ADR · 21U0)")
+        print("  Graphics mode: \(g6.gpuModeDescription)")
+        if let oc = g6.opencoreVersion { print("  OpenCore: \(oc)") }
+        printChecks("Graphics", g6.graphicsChecks)
+        printChecks("Wi-Fi 7, Bluetooth & AirDrop", g6.wirelessChecks)
+        printChecks("Audio", g6.audioChecks)
+        printChecks("Platform, EC & Input", g6.platformChecks)
+    } else {
+        printChecks("Speakers", SpeakerStatus.read().checks)
+        printChecks("Microphone", MicStatus.read().checks)
+    }
     print("EFI partitions")
     for e in EFIPartition.list() { print("  \(e.title)\(e.mountPoint.map { " mounted at \($0)" } ?? " not mounted")") }
     exit(0)

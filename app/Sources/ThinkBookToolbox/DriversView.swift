@@ -7,6 +7,7 @@ final class Box<T>: @unchecked Sendable { var value: T? }
 
 @MainActor
 final class DriversModel: ObservableObject {
+    @Published var g6 = G6ADRDriversStatus.read()
     @Published var speakers = SpeakerStatus.read()
     @Published var mic = MicStatus.read()
     @Published var efis: [EFIPartition] = []
@@ -16,14 +17,39 @@ final class DriversModel: ObservableObject {
     @Published var busy: String?
     @Published var log: [String] = []
     @Published var error: String?
+    @Published var copiedReport = false
 
     func refresh() {
+        g6 = G6ADRDriversStatus.read()
         speakers = SpeakerStatus.read()
         mic = MicStatus.read()
         efis = EFIPartition.list()
         if selectedEFI == nil || !efis.contains(where: { $0.device == selectedEFI }) {
             selectedEFI = efis.first?.device
         }
+    }
+
+    func copyReport() {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(g6.diagnosticReport(), forType: .string)
+        copiedReport = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            self?.copiedReport = false
+        }
+    }
+
+    func openEFIFolder() {
+        guard let mount = efi?.mountPoint else { return }
+        let oc = URL(fileURLWithPath: mount).appendingPathComponent("EFI/OC")
+        let target = FileManager.default.fileExists(atPath: oc.path) ? oc : URL(fileURLWithPath: mount)
+        NSWorkspace.shared.open(target)
+    }
+
+    func revealConfigPlist() {
+        guard let url = efi?.configURL, FileManager.default.fileExists(atPath: url.path) else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     var efi: EFIPartition? { efis.first { $0.device == selectedEFI } }
@@ -101,12 +127,24 @@ struct DriversView: View {
 
     var body: some View {
         Form {
-            speakersSection
-            micSection
-            logSection
+            if model.g6.isG6ADR {
+                g6OverviewSection
+                g6GraphicsSection
+                g6WirelessSection
+                g6AudioSection
+                g6PlatformSection
+                g6EFISection
+                if !model.log.isEmpty || model.error != nil {
+                    logSection
+                }
+            } else {
+                speakersSection
+                micSection
+                logSection
+            }
         }
         .formStyle(.grouped)
-        .frame(minWidth: 600, idealWidth: 640, minHeight: 640, idealHeight: 820)
+        .frame(minWidth: 620, idealWidth: 680, minHeight: 640, idealHeight: 840)
         .onAppear { model.refresh() }
         .disabled(model.busy != nil)
         .toolbar {
@@ -115,11 +153,132 @@ struct DriversView: View {
                     HStack(spacing: 6) { ProgressView().controlSize(.small); Text(b).font(.callout) }
                 }
             }
+            if model.g6.isG6ADR {
+                ToolbarItem(placement: .automatic) {
+                    Button(action: model.copyReport) {
+                        Label(model.copiedReport ? "Copied" : "Copy Report",
+                              systemImage: model.copiedReport ? "checkmark" : "doc.on.doc")
+                    }
+                    .help(L("Copy Markdown driver diagnostic report to clipboard"))
+                    .disabled(model.busy != nil)
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button(action: model.refresh) { Label("Refresh", systemImage: "arrow.clockwise") }
                     .help(L("Refresh"))
                     .disabled(model.busy != nil)
             }
+        }
+    }
+
+    // MARK: ThinkBook 16p 2025 (G6 ADR · 21U0)
+
+    private var g6OverviewSection: some View {
+        Section {
+            LabeledContent("Graphics mode") {
+                Text(model.g6.gpuModeDescription)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+            }
+            LabeledContent("macOS") {
+                Text(model.g6.osVersion)
+                    .foregroundStyle(.secondary)
+            }
+            if let oc = model.g6.opencoreVersion {
+                LabeledContent("OpenCore") {
+                    Text(oc)
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            LabeledContent("Driver repositories") {
+                HStack(spacing: 8) {
+                    Button("EFI Releases") { NSWorkspace.shared.open(G6ADRDriversStatus.efiRepoURL) }
+                    Button("WTLWireless") { NSWorkspace.shared.open(G6ADRDriversStatus.wtlRepoURL) }
+                    Button("BTLEAdvFixup") { NSWorkspace.shared.open(G6ADRDriversStatus.btleRepoURL) }
+                    Button("Toolbox") { NSWorkspace.shared.open(G6ADRDriversStatus.toolboxRepoURL) }
+                }
+                .controlSize(.small)
+            }
+        } header: {
+            Label("ThinkBook 16p 2025 (G6 ADR · 21U0)", systemImage: "laptopcomputer")
+        }
+    }
+
+    private var g6GraphicsSection: some View {
+        Section {
+            checks(model.g6.graphicsChecks)
+        } header: {
+            header("Graphics", "display", working: model.g6.graphicsWorking)
+        } footer: {
+            Text("Discrete-Direct mode drives RTX 5060 via NullMoth (main EFI branch). Hybrid Dual-GPU mode additionally loads RembrandtGfx for Radeon 610M (igpu-610m-rembrandtgfx branch).")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var g6WirelessSection: some View {
+        Section {
+            checks(model.g6.wirelessChecks)
+        } header: {
+            header("Wi-Fi 7, Bluetooth & AirDrop", "wifi", working: model.g6.wirelessWorking)
+        } footer: {
+            Text("MediaTek MT7925 with native IO80211/Skywalk, bidirectional AirDrop (awdl0), and BTLEAdvFixup BLE advertising & IRK resolving list support for Handoff and Universal Clipboard.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var g6AudioSection: some View {
+        Section {
+            checks(model.g6.audioChecks)
+        } header: {
+            header("Audio", "speaker.wave.3.fill", working: model.g6.audioWorking)
+        } footer: {
+            Text("Realtek ALC3287 / ALC257 on AMD HD Audio (17AA:3E22) uses AppleALC layout-id 18 with SimpleHDA. F4 mic mute LED is mapped via SSDT-KBC0-MicMute.aml; G4 Cirrus/Intel SST drivers are not needed on this model.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var g6PlatformSection: some View {
+        Section {
+            checks(model.g6.platformChecks)
+        } header: {
+            header("Platform, EC & Input", "cpu", working: model.g6.platformWorking)
+        } footer: {
+            Text("ThinkBookVPC reads AMD EC0 ACPI fields (CPUT, GPUT, FANS, FA2S) and controls DYTC v5 power modes, battery conservation, rapid charge, always-on USB, Fn lock and keyboard backlight.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var g6EFISection: some View {
+        Section {
+            Picker("EFI", selection: $model.selectedEFI) {
+                ForEach(model.efis) { Text($0.title).tag(Optional($0.device)) }
+            }
+            if let efi = model.efi {
+                if let mount = efi.mountPoint {
+                    LabeledContent("Mounted at") {
+                        Text(mount)
+                            .font(.system(.callout, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Spacer()
+                        Button("Open EFI/OC", action: model.openEFIFolder)
+                        if let cfg = efi.configURL, FileManager.default.fileExists(atPath: cfg.path) {
+                            Button("Reveal config.plist", action: model.revealConfigPlist)
+                        }
+                    }
+                } else {
+                    LabeledContent("Not mounted") {
+                        Button("Mount EFI…", action: model.mount)
+                    }
+                }
+            } else {
+                Text("No EFI partition found. Mount your OpenCore USB stick in Finder, then click Refresh.")
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Label("OpenCore EFI", systemImage: "internaldrive")
         }
     }
 
