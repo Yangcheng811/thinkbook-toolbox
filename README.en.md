@@ -1,90 +1,214 @@
+<img width="1280" height="640" alt="GitHub Banner" src="https://github.com/user-attachments/assets/bcf324bd-c78b-4aec-a52d-3f3de5ef2cd7" />
+
 # ThinkBook Toolbox for macOS
 
 **English** | [简体中文](README.md)
 
-A Lenovo Vantage replacement for the **ThinkBook 16p G4 IRH (21J8)** and **ThinkBook 16p 2025 G6 ADR (21U0, AMD Ryzen 9 8945HX)** running macOS Tahoe
-through OpenCore. It lives in the menu bar.
+A native macOS menu-bar replacement for Lenovo Vantage on the **ThinkBook 16p 2025 G6 ADR (`21U0`, AMD Ryzen 9 8945HX)** and **ThinkBook 16p G4 IRH (`21J8`)** running macOS via OpenCore.
 
 > [!NOTE]
-> **ThinkBook 16p 2025 G6 ADR (`21U0`) Support**: `ThinkBookVPC.kext` preserves G4 Intel MMIO (`0xFE0B0400`) detection and adds a read-only ACPI `EC0` named-field fallback (`CPUT`/`GPUT`/`FANS`/`FA2S`) for AMD Dragon Range systems, alongside `acpi/SSDT-KBC0-MicMute.aml` for `\_SB.PCI0.LPC0.KBC0`. Verified on macOS 26.7.4 Tahoe (power modes `DYTC v5`, conservation mode, rapid charge, always-on USB, Fn lock, 4-level keyboard backlight, CPU/GPU temps, dual fan RPM, and speaker tuning; do not install the G4-only speaker/mic drivers on G6 ADR). Adaptation assisted by **Gemini Antigravity**.
+> **ThinkBook 16p 2025 G6 ADR (`21U0`) Edition (`v3.1.0`)**:
+> - `ThinkBookVPC.kext` preserves Intel G4 MMIO (`0xFE0B0400`) detection and adds a read-only AMD `EC0` ACPI named-field fallback (`CPUT`/`GPUT`/`FANS`/`FA2S`), paired with `acpi/SSDT-KBC0-MicMute.aml` (`\_SB.PCI0.LPC0.KBC0`).
+> - Adds a tailored **G6 ADR Drivers Dashboard**, **OpenCore EFI Auto-Updater & Local SHA-256 Verifier**, **Standalone All-Versions Changelog Window**, and a safe **OpenCore `-v` Verbose Boot Toggle** (automatically falling back to the original G4 speaker/mic UI on Intel G4 IRH).
+> - Adaptation assisted by **Gemini Antigravity**. Companion EFI repo: [`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh).
 
 > [!CAUTION]
-> **Using the NullMoth (1401) NVIDIA driver?** As of December 2026, users in Chinese Hackintosh
-> communities report that it may have damaged some RTX 30–50 series GPUs. The suspected cause is
-> the GPU firmware (GSP) taking over power management. This is **not confirmed**, but until it is
-> resolved, use that driver at your own risk, avoid heavy GPU loads in macOS, and keep an eye on
-> the GPU temperature in the toolbox's Power mode section. ThinkBook Toolbox itself does not
-> install or need that driver.
+> **Using the NullMoth (1401) NVIDIA driver?** As of December 2026, users in Hackintosh communities report that it may have damaged some RTX 30–50 series GPUs, suspected to involve GPU firmware (GSP) power management. This is **unconfirmed**, but until resolved, use that driver at your own risk, avoid heavy GPU loads in macOS, and monitor GPU temperature in ThinkBook Toolbox. ThinkBook Toolbox itself does not install or require that driver.
+
+---
+
+## Table of Contents
+
+- [Features](#features)
+- [Installation](#installation)
+- [User Guide](#user-guide)
+  - [1. Menu Bar Panel](#1-menu-bar-panel)
+  - [2. Drivers Dashboard & Safe OpenCore EFI Auto-Updater (G6 ADR)](#2-drivers-dashboard--safe-opencore-efi-auto-updater-g6-adr)
+  - [3. Safe Verbose Boot (`-v`) Toggle](#3-safe-verbose-boot--v-toggle)
+  - [4. Settings Window (General / Keyboard / Battery)](#4-settings-window-general--keyboard--battery)
+  - [5. Desktop Widget & Hotkey HUD Popups](#5-desktop-widget--hotkey-hud-popups)
+  - [6. Command Line (`tbctl`)](#6-command-line-tbctl)
+- [Troubleshooting](#troubleshooting)
+- [Build from Source](#build-from-source)
+
+---
 
 ## Features
 
-- **Battery** (in Settings): conservation mode (stops at about 80%), rapid charge, always-on USB, plus charge, health, cycles and temperature
-- **Power mode:** Battery Saving / Intelligent Cooling / Extreme Performance, with CPU and GPU temperature and both fan speeds
-- **Sound:** speaker tuning that rebuilds Lenovo's Dolby speaker settings, with Movie, Music, Game and Voice modes an adaptive Dynamic mode that hears whether you're playing speech or music, and a wider soundstage in Dynamic and Movie
-- **Keyboard:** Fn lock, backlight, working F1/F4 mute keys and lights, F10 / PrtSc screenshot keys
-- **Hotkey popups:** a Liquid Glass popup, like macOS's volume popup, for Fn+Space (backlight), Fn+Esc (Fn lock), F4 (mic) and power-mode changes
-- **Liquid Glass panel** in dark, light or automatic appearance
-- **Desktop widget** showing power mode, temperatures, fans and speaker tuning
-- **Drivers window** that checks and installs the [speaker](https://github.com/pandariayu/ThinkBook16p-Gen4-macOS-Speakers) and [microphone](https://github.com/pandariayu/ThinkBook16p-Gen4-macOS-Microphone) drivers
+- **Power & Thermal Control**: Switch **Battery Saving / Intelligent Cooling / Extreme Performance** (`DYTC v5`) with live CPU/GPU temperatures and dual-fan RPM.
+- **Dolby-Style Speaker Tuning**: Rebuilds Lenovo's speaker DSP with **Dynamic / Movie / Music / Game / Voice** profiles; **Dynamic** uses Apple's on-device sound classifier to adapt live between speech and music.
+- **Battery & Charging**: ~80% conservation mode, rapid charge, always-on USB during sleep, plus charge, health, cycle count, power draw, and temperature.
+- **Keyboard & Hotkeys**: Fn lock, 4-level keyboard backlight (`Off / Low / High / Auto`), synced F1/F4 mute LEDs, F10/PrtSc screenshot keys, and Liquid Glass HUD popups.
+- **G6 ADR Drivers & OpenCore EFI Hub**:
+  - Live read-only checks for **Graphics** (NullMoth RTX 5060 & Hybrid Radeon 610M), **Wi-Fi 7 / Bluetooth / AirDrop** (MT7925 `WTLWireless`, `awdl0`, `BTLEAdvFixup`), **Audio** (`17AA:3E22`, `layout-id 18`, `SimpleHDA`, `NMXAudio`), and **Platform / EC / Input**, plus one-click sanitized Markdown **Copy Report**.
+  - **OpenCore EFI Auto-Update & Rollback**: Merges GitHub Releases (latest stable) with [`VERSIONS.md`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/blob/main/VERSIONS.md) (all historical versions), auto-detects the active branch, verifies SHA-256 + OpenCore structure strictly, backs up existing EFI, preserves your real SMBIOS, and swaps only `EFI/BOOT` & `EFI/OC`.
+  - **Local EFI Archive Verifier**: Verifies local `.zip` archives against official `ZIP SHA-256` / `EFI Tree SHA-256`, `.sha256` sidecars, or manual SHA-256 + PE32+ & `plutil -lint` checks before permitting installation.
+  - **Standalone Release Notes Window**: Browse all versions across both branches with exact timestamps, bilingual changelogs, and one-click SHA-256 copy.
+  - **Verbose Boot (`-v`) Toggle**: Safely edits `EFI/OC/config.plist` with automatic backup and `plutil -lint` validation.
+- **In-App Auto-Updates**: Separate settings toggles for automatic App and EFI update checks, with zero-rate-limit GitHub web/Atom fallback on API `HTTP 403/429`.
+- **Desktop Widget**: macOS 14+ *ThinkBook Status* widget.
 
-## Install
+---
 
-1. Download the latest `ThinkBookToolbox-<version>.dmg` from
-   [Releases](https://github.com/pandariayu/thinkbook-toolbox/releases).
-2. **Kext:**
+## Installation
+
+### Option A: Using the Companion G6 ADR EFI (Recommended)
+
+If you already use [`ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases) **`v1.2.2`+** (`main`) or **`v1.0.2-igpu`+** (`igpu`), both **`ThinkBookVPC.kext`** and **`SSDT-KBC0-MicMute.aml`** are already included — **just install the app**:
+
+1. Download the latest `ThinkBookToolbox-<version>.dmg` from [Releases](https://github.com/Yangcheng811/thinkbook-toolbox/releases).
+2. Open the DMG and drag **ThinkBook Toolbox** into **Applications**, then launch it.
+3. Because the app is ad-hoc signed (not notarised), right-click → **Open** on first launch if macOS blocks it, or run:
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/ThinkBookToolbox.app"
+   ```
+
+### Option B: Custom OpenCore EFI (G6 ADR or G4 IRH)
+
+1. Download the latest `ThinkBookToolbox-<version>.dmg` from [Releases](https://github.com/Yangcheng811/thinkbook-toolbox/releases).
+2. **Install `ThinkBookVPC.kext`**:
    - Copy `OpenCore kext/ThinkBookVPC.kext` to `EFI/OC/Kexts/`.
-   - Add it under `config.plist → Kernel → Add` (ProperTree's *OC Snapshot* does this).
-   - Disable YogaSMC if you have it: both drivers use the same Lenovo ACPI device.
-   - Reboot.
-3. **App:** drag **ThinkBook Toolbox** to Applications and open it. It isn't notarised: if macOS
-   blocks it, right-click → Open.
-4. **Optional, for the F4 mic-mute key:** copy `SSDT-PS2K-MicMute.aml` (Intel G4: `\_SB.PC00.LPCB.PS2K`) or `SSDT-KBC0-MicMute.aml` (AMD G6 ADR: `\_SB.PCI0.LPC0.KBC0`) to `EFI/OC/ACPI/` and add it under `ACPI → Add`.
+   - Add and enable it in `config.plist → Kernel → Add` (ProperTree *OC Snapshot* works cleanly).
+   - Disable or remove `YogaSMC.kext` if present (both drivers claim `VPC2004`).
+3. **Optional — Enable F4 Mic-Mute Key & LED**:
+   - **AMD G6 ADR (`21U0`)**: Copy `OpenCore kext/SSDT-KBC0-MicMute.aml` (`\_SB.PCI0.LPC0.KBC0`) to `EFI/OC/ACPI/` and enable it in `ACPI → Add`.
+   - **Intel G4 IRH (`21J8`)**: Copy `OpenCore kext/SSDT-PS2K-MicMute.aml` (`\_SB.PC00.LPCB.PS2K`) to `EFI/OC/ACPI/` and enable it in `ACPI → Add`.
+4. Reboot, then drag **ThinkBook Toolbox** to **Applications** and open it (your macOS user must be an administrator).
 
-Your macOS account must be an administrator. The DMG's *READ ME FIRST.txt* has the same steps.
+---
 
-## Notes
+## User Guide
 
-- **Speaker tuning** needs macOS 14.2+ and asks once for *System Audio Recording*; audio is
-  processed live, never recorded. It only works on the built-in speakers. **Dynamic** listens with
-  Apple's on-device sound classifier and adjusts dialogue boost, volume leveler and EQ to speech or
-  music, like Dolby's Dynamic mode on Windows.
-- **Widget:** right-click the desktop → *Edit Widgets…* → search *ThinkBook*. Keep the app running.
-- **F10** takes over ⌘⇧S (Save As) while *Screenshot keys* is on.
+### 1. Menu Bar Panel
 
-## Command line
+Click the menu bar icon for daily controls and live telemetry:
 
-`tbctl` (in the DMG's *Command line* folder) does the same from Terminal:
+<p align="center">
+  <img src="docs/screenshots/g6-adr-panel.jpg" width="380" alt="ThinkBook Toolbox Menu Bar Panel" />
+</p>
 
-```text
+- **Power Mode**: Switch **Battery Saving / Intelligent Cooling / Extreme Performance** (or cycle with `Fn + Q`), with live CPU/GPU temperatures and dual-fan RPM right underneath.
+- **Speaker Tuning**: Toggle on to pick **Dynamic / Movie / Music / Game / Voice**. Requires macOS 14.2+ and one-time *System Audio Recording* permission (click **Ask Again** if prompted; audio is processed live in memory and never recorded; applies only to built-in speakers).
+- **Keyboard**: Toggle **Fn Lock** (use F1–F12 without holding Fn) and **Backlight** (`Off / Low / High / Auto`).
+- **Footer**: Open **Drivers**, **Settings (`⌘,`)**, or **Quit**.
+
+---
+
+### 2. Drivers Dashboard & Safe OpenCore EFI Auto-Updater (G6 ADR)
+
+Click **Drivers** in the menu bar panel to open the tailored **ThinkBook Drivers** window (toolbar includes **Copy Report** and **Refresh**):
+
+<p align="center">
+  <img src="docs/screenshots/g6-adr-drivers-efi.png" width="760" alt="ThinkBook Drivers — Overview and OpenCore EFI Auto-Updater" />
+</p>
+
+#### A. Online EFI Updates & Historical Rollbacks
+- **Branch-Aware Status**: Reads `EFI/OC/.thinkbook-efi-version` (and `config.plist`) to track the single active installed channel (`Discrete-Direct (main)` or `Hybrid Dual-GPU (igpu)`). Viewing the other branch clearly indicates which branch is currently installed and offers **Switch to vX.Y.Z…**.
+- **All Versions Available**: **Target version** lists both latest GitHub Releases and all archived versions from [`VERSIONS.md`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/blob/main/VERSIONS.md).
+- **Standalone Release Notes Window**: Click **Release Notes** to inspect every release across all channels with exact publish timestamps, bilingual changelogs, copyable SHA-256 checksums, and one-click version selection.
+- **Safe Update Pipeline**: Every installation automatically:
+  1. Verifies **SHA-256** (`ZIP SHA-256` and/or deterministic `EFI Tree SHA-256`).
+  2. Validates UEFI PE32+ (`MZ`) headers on `BOOTx64.efi` & `OpenCore.efi`, `plutil -lint config.plist`, and core kexts (`Lilu.kext`, `VirtualSMC.kext`).
+  3. Mounts the EFI partition if needed and backs up existing `EFI/BOOT` + `EFI/OC` to **`~/Documents/ThinkBookToolbox Backups/<timestamp>-efi-.../`**.
+  4. Preserves your real **SMBIOS** (`SystemProductName`, `SystemSerialNumber`, `MLB`, `SystemUUID`, `ROM`), `prev-lang:kbd`, and `-v` verbose flag.
+  5. Atomically swaps **only `EFI/BOOT` and `EFI/OC`** (with automatic rollback on failure), leaving `EFI/Microsoft`, `EFI/Lenovo`, etc. completely untouched.
+
+#### B. Local EFI Archive Verification & Installation
+Switch **Install source** to **Local Archive** and pick a local `.zip`:
+1. **Mandatory SHA-256 Check**: Passes only if it matches an official release (`ZIP SHA-256` or `EFI Tree SHA-256`), a sibling/selected `.sha256` file, or a pasted 64-character SHA-256.
+2. **Mandatory Structure Check**: Validates PE32+ binaries, `plutil -lint`, and OpenCore sections.
+- Installation stays strictly disabled until **both** checks pass, and re-hashes the file on disk immediately before extraction.
+
+#### C. Live Hardware & Kext Telemetry
+
+Scroll down to inspect all four driver groups in real time:
+
+<p align="center">
+  <img src="docs/screenshots/g6-adr-drivers-gpu-wifi.jpg" width="760" alt="Graphics and Wi-Fi 7 / Bluetooth / AirDrop Telemetry" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/g6-adr-drivers-audio-platform.jpg" width="760" alt="Audio and Platform / EC / Input Telemetry" />
+</p>
+
+> On Intel **ThinkBook 16p G4 IRH (`17AA:38AB`)**, the Drivers window automatically shows the original G4 speaker and internal microphone installers.
+
+---
+
+### 3. Safe Verbose Boot (`-v`) Toggle
+
+Available in both **Drivers → OpenCore EFI & Updates** and **Settings → General → OpenCore EFI Updates** (kept in sync):
+
+- **Exact token matching**: Adds or removes only standalone `-v` in `EFI/OC/config.plist` `boot-args` without touching `-vi2c-force-polling` or any other flag.
+- **Safe write**: Auto-mounts the EFI if needed, backs up `config.plist` to `~/Documents/ThinkBookToolbox Backups/`, validates with `plutil -lint`, and applies atomically for the next reboot.
+- **Preserved across EFI updates**: Automatically carried over when upgrading EFI via the built-in updater.
+
+---
+
+### 4. Settings Window (General / Keyboard / Battery)
+
+Open **Settings** from the gear button or `⌘,`:
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/g6-adr-settings-general.jpg" alt="Settings — General" /><br/><sub><b>General & Updates</b></sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/g6-adr-settings-keyboard.png" alt="Settings — Keyboard" /><br/><sub><b>Keyboard & Mute LEDs</b></sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/g6-adr-settings-battery.jpg" alt="Settings — Battery" /><br/><sub><b>Battery & Charging</b></sub></td>
+  </tr>
+</table>
+
+- **General**: Launch at login, re-apply power mode at launch, panel appearance (`Auto / Dark / Light`), independent **Automatically check for app updates** and **Automatically check for EFI updates** toggles, manual **Check for Updates…** (displays full changelog before downloading, with automatic zero-rate-limit fallback on GitHub API `HTTP 403/429`), and the **Verbose boot (`-v`)** toggle.
+- **Keyboard**: **Mute keys & lights** (F1/F4 LEDs follow macOS mute) and **Screenshot keys** (F10 area-to-clipboard via `⌘⇧S`, PrtSc screenshot toolbar).
+- **Battery**: Live charge, wattage, health, cycle count, temperature, **Conservation mode (~80%)**, **Rapid charge**, and **Always-on USB**.
+
+---
+
+### 5. Desktop Widget & Hotkey HUD Popups
+
+- **Desktop Widget (macOS 14+)**: Right-click desktop → *Edit Widgets…* → search **ThinkBook** → add *ThinkBook Status* (keep the menu bar app running).
+- **Hotkey HUD Popups**: Pressing `Fn + Space`, `Fn + Esc`, `Fn + Q`, or `F4` displays a native Liquid Glass OSD popup.
+
+---
+
+### 6. Command Line (`tbctl`)
+
+Double-click `Command line/Install tbctl.command` inside the DMG to install `/usr/local/bin/tbctl`:
+
+```bash
 tbctl status
 tbctl conservation|rapid|usb|fnlock on|off
 tbctl kbd off|low|high|auto
 tbctl perf saving|cooling|extreme
-tbctl ec [watch]          # temperatures and fans
-tbctl drivers             # speaker / microphone driver status
+tbctl ec [watch]                      # Live EC temperatures and fans
+tbctl drivers [--report]              # Driver status or Markdown diagnostic report
+tbctl efi-check [discrete|hybrid]     # Check GitHub Releases + VERSIONS.md for EFI updates
+tbctl efi-verify <efi.zip> [sha256]   # Verify local EFI archive SHA-256 and structure
+tbctl verbose [on|off]                # Inspect or toggle OpenCore -v verbose boot flag
 ```
+
+---
 
 ## Troubleshooting
 
-- **"Driver not loaded":** check the kext entry in `config.plist`, and that YogaSMC is disabled.
-- **No temperatures or fans:** these need ThinkBookVPC 1.2.0 or newer in your EFI.
-- **Battery stats empty:** add `SMCBatteryManager.kext` (VirtualSMC) and ECEnabler.
-- **Something misbehaves:** remove the kext entry from `config.plist` and reboot.
+- **"Driver not connected"**: Verify `ThinkBookVPC.kext` is enabled in `config.plist → Kernel → Add`, `YogaSMC.kext` is disabled, and reboot.
+- **No temperatures or fans**: Requires `ThinkBookVPC.kext` `1.2.0+` (`1.3.0+` for AMD G6 ADR).
+- **Speaker tuning permission warning**: Click **Ask Again** and allow *ThinkBook Toolbox* under *System Settings → Privacy & Security → Screen & System Audio Recording*.
+- **Battery stats empty**: Ensure `VirtualSMC.kext` and `SMCBatteryManager.kext` are loaded.
+- **Rolling back an EFI change**: Pick any previous version in **Drivers**, or restore from `~/Documents/ThinkBookToolbox Backups/`.
 
-## Build
+---
 
-Needs Xcode 16 or newer.
+## Build from Source
+
+Requires Xcode 16 or Xcode Command Line Tools (macOS 13+):
 
 ```bash
-bash build.sh       # dist/ThinkBookVPC.kext, ThinkBookToolbox.app, tbctl
-bash make-dmg.sh    # dist/ThinkBookToolbox-<version>.dmg
+bash build.sh       # Builds dist/ThinkBookVPC.kext, dist/ThinkBookToolbox.app, dist/tbctl
+bash make-dmg.sh    # Packages dist/ThinkBookToolbox-<version>.dmg and .sha256
 ```
 
-How it works, and how it was worked out: [docs/details.md](docs/details.md) and
-[docs/vantage-reverse-engineering.md](docs/vantage-reverse-engineering.md).
+Technical internals and reverse-engineering notes: [docs/details.md](docs/details.md) and [docs/vantage-reverse-engineering.md](docs/vantage-reverse-engineering.md).
 
-The kext only allows a fixed list of firmware calls with the values Vantage uses, plus a
-read-only view of the EC for temperatures and fans. It never writes to the EC directly.
+`ThinkBookVPC.kext` only allows a strict whitelist of Lenovo firmware calls and exposes EC sensors read-only; it never writes directly to EC registers.
 
 Not affiliated with Lenovo. Use at your own risk.
 
@@ -93,7 +217,7 @@ Not affiliated with Lenovo. Use at your own risk.
 <a href="https://www.star-history.com/#pandariayu/thinkbook-toolbox&Date">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=pandariayu/thinkbook-toolbox&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=pandariayu/thinkbook-toolbox&type=Date" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=pandariayu/thinkbook-toolbox&type=Date&theme=light" />
     <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=pandariayu/thinkbook-toolbox&type=Date" />
   </picture>
 </a>

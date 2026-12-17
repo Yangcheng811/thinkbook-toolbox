@@ -4,90 +4,258 @@
 
 [English](README.en.md) | **简体中文**
 
-适用于 **ThinkBook 16p G4 IRH (21J8)** 与 **ThinkBook 16p 2025 G6 ADR (21U0, AMD Ryzen 9 8945HX)** 的 macOS 版 Lenovo Vantage 替代品
+适用于 **ThinkBook 16p 2025 G6 ADR (`21U0`, AMD Ryzen 9 8945HX)** 与 **ThinkBook 16p G4 IRH (`21J8`)** 的 macOS 版 Lenovo Vantage 原生替代工具，常驻菜单栏，采用 macOS 液态玻璃原生界面。
 
 > [!NOTE]
-> **ThinkBook 16p 2025 G6 ADR (`21U0`) 适配说明**：`ThinkBookVPC.kext` 在保留 G4 Intel MMIO 校验逻辑的前提下，新增了只读 AMD `EC0` ACPI 命名字段回退（`CPUT`/`GPUT`/`FANS`/`FA2S`），并在 `acpi/` 提供适用于 AMD `\_SB.PCI0.LPC0.KBC0` 路径的 `SSDT-KBC0-MicMute.aml`。实机验证于 macOS 26.7.4 Tahoe（性能模式 `DYTC v5`、80% 养护充电、快充、USB 常供电、Fn 锁、4 档键盘背光、温度与双风扇转速及扬声器调校均正常工作；本机请勿在「驱动」页安装 G4 专属声卡/麦克风驱动）。本适配由 **Gemini 反重力（Google Antigravity）** 协助完成。
-
-> [!important]
-> 如果你也有ThinkBook 16p的其它版本（如G5 2025款），欢迎随时在此贡献您的扬声器和麦克风驱动适配，为广大thinkbook用户出一份力
+> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.0`）**：
+> - `ThinkBookVPC.kext` 在保留 G4 Intel MMIO 校验的前提下，新增只读 AMD `EC0` ACPI 命名字段读取（`CPUT`/`GPUT`/`FANS`/`FA2S`），并提供适用于 AMD `\_SB.PCI0.LPC0.KBC0` 的 `SSDT-KBC0-MicMute.aml`。
+> - 内置 **G6 ADR 专属驱动状态页**、**OpenCore EFI 在线/本地严格 SHA-256 自动更新器**、**全部历史版本独立更新日志窗口** 与 **OpenCore `-v` 啰嗦模式一键开关**（在 G4 IRH 上自动回退显示原版 G4 声卡/麦克风界面）。
+> - 本适配与定制功能由 **Gemini 反重力（Google Antigravity）** 协助完成，配套 EFI 仓库：[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)。
 
 > [!CAUTION]
-> **正在使用 NullMoth（1401）NVIDIA 驱动？** 截至 2026 年 12 月，国内黑苹果社区有用户反馈该驱动
-> 可能导致部分 RTX 30–50 系列显卡损坏，初步怀疑与 GPU 固件（GSP）接管电源管理有关。此问题
-> **尚未证实**，但在解决之前，请自行承担使用风险，避免在 macOS 中进行高负载的显卡任务，并留意
-> 本工具「性能模式」中显示的 GPU 温度。ThinkBook Toolbox 本身不会安装、也不需要该驱动。
+> **正在使用 NullMoth（1401）NVIDIA 驱动？** 截至 2026 年 12 月，社区有用户反馈该驱动可能导致部分 RTX 30–50 系列显卡损坏，初步怀疑与 GPU 固件（GSP）接管电源管理有关。此问题**尚未证实**，但在明确解决前请自行承担风险，避免在 macOS 中长时间运行高负载显卡任务，并留意本工具「性能模式」中的 GPU 温度。ThinkBook Toolbox 本身不依赖也不安装该驱动。
 
-## 功能
+---
 
-- **电池**（在设置中）：养护模式（充到约 80% 停止）、快速充电、USB 常供电，以及电量、健康度、循环次数和温度
-- **性能模式：** 电池节能 / 智能散热 / 极致性能，并显示 CPU 和 GPU 温度及两个风扇的转速
-- **声音：** 扬声器调校，还原联想为本机做的杜比扬声器设置，有电影、音乐、游戏、人声模式，能识别人声或音乐并自动调整的动态模式，以及动态和电影模式下更宽的声场
-- **键盘：** Fn 锁定、键盘背光、F1/F4 静音键及指示灯、F10 / PrtSc 截屏键
-- **快捷键提示：** 按 Fn+空格（背光）、Fn+Esc（Fn 锁定）、F4（麦克风）或切换性能模式时，弹出类似 macOS 音量提示的液态玻璃浮窗
-- **液态玻璃面板：** 支持深色、浅色或跟随系统
-- **桌面小组件：** 显示性能模式、温度、风扇和扬声器调校
-- **驱动：** 检查并安装[扬声器（仅适用于G4）](https://github.com/pandariayu/ThinkBook16p-Gen4-macOS-Speakers)和[麦克风（仅适用于G4）](https://github.com/pandariayu/ThinkBook16p-Gen4-macOS-Microphone)驱动
+## 目录
 
-## 安装
+- [核心功能](#核心功能)
+- [安装指南](#安装指南)
+- [完整使用教程](#完整使用教程)
+  - [1. 菜单栏主面板](#1-菜单栏主面板)
+  - [2. 驱动监控与 OpenCore EFI 自动更新（G6 ADR）](#2-驱动监控与-opencore-efi-自动更新g6-adr)
+  - [3. 一键切换 `-v` 啰嗦模式启动](#3-一键切换--v-啰嗦模式启动)
+  - [4. 设置窗口（通用 / 键盘 / 电池）](#4-设置窗口通用--键盘--电池)
+  - [5. 桌面小组件与快捷键浮窗](#5-桌面小组件与快捷键浮窗)
+  - [6. 命令行工具 `tbctl`](#6-命令行工具-tbctl)
+- [常见问题排查](#常见问题排查)
+- [从源码编译](#从源码编译)
 
-1. 从 [Releases](https://github.com/pandariayu/thinkbook-toolbox/releases) 下载最新的
-   `ThinkBookToolbox-<版本>.dmg`。
-2. **kext：**
-   - 把 `OpenCore kext/ThinkBookVPC.kext` 复制到 `EFI/OC/Kexts/`。
-   - 在 `config.plist → Kernel → Add` 中添加它（可以用 ProperTree 的 *OC Snapshot* 自动添加）。
-   - 如果装了 YogaSMC，请停用它：两个驱动使用同一个联想 ACPI 设备。
-   - 重启。
-3. **应用：** 把 **ThinkBook Toolbox** 拖到“应用程序”文件夹并打开。应用未经公证，如果被 macOS
-   拦截，请右键点按 → 打开。
-4. **可选，让 F4 麦克风静音键可用：** 将 `SSDT-PS2K-MicMute.aml`（Intel G4：`\_SB.PC00.LPCB.PS2K`）或 `SSDT-KBC0-MicMute.aml`（AMD G6 ADR：`\_SB.PCI0.LPC0.KBC0`）复制到 `EFI/OC/ACPI/`，并在 `ACPI → Add` 中添加。
+---
 
-macOS 账户必须是管理员。DMG 里的 *READ ME FIRST.txt* 也有同样的步骤。
+## 核心功能
 
-## 说明
+- **性能与散热控制**：切换 **电池节能 / 智能散热 / 极致性能**（`DYTC v5`），实时读取 CPU / GPU 温度与双风扇转速（RPM）。
+- **杜比风格扬声器调校**：内置 **动态 / 电影 / 音乐 / 游戏 / 人声** 5 种预设，动态模式通过 Apple 本地音频分类器自动识别人声或音乐并实时调节均衡与声场。
+- **电池与电源管理**：80% 电池养护模式、快速充电、睡眠 USB 常供电，查看电量、健康度、循环次数与电池温度。
+- **键盘与快捷键**：Fn 锁定、4 档键盘背光（关 / 低 / 高 / 自动）、F1/F4 静音键及指示灯与 macOS 同步、F10 / PrtSc 截屏键，以及液态玻璃快捷键浮窗。
+- **G6 ADR 专属「驱动」与 EFI 中心**：
+  - 实时诊断 **显卡**（NullMoth RTX 5060 / 混合双显 Radeon 610M）、**Wi-Fi 7 / 蓝牙 / 隔空投送**（MT7925 `WTLWireless` / `awdl0` / `BTLEAdvFixup`）、**音频**（ALC3287/ALC257 `17AA:3E22` + `Layout 18` + `SimpleHDA` + `NMXAudio`）及 **平台 / EC / 输入设备**，支持一键复制脱敏 Markdown 诊断报告。
+  - **OpenCore EFI 自动更新与回退**：自动拉取 GitHub Releases（最新版）与 [`VERSIONS.md`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/blob/main/VERSIONS.md)（全部历史版本），支持双分支自动识别、严格 SHA-256 与 OpenCore 结构校验、本地 `.zip` 文件核验安装、自动全量备份与 SMBIOS 三码保留。
+  - **独立「更新日志」窗口**：按分支查看全部历史版本的精确更新时间、中英双语更新日志与 SHA-256。
+  - **OpenCore `-v` 啰嗦模式开关**：安全修改 `EFI/OC/config.plist`，自动备份并校验，重启生效。
+- **应用内自动更新**：支持在设置中独立开关应用与 EFI 自动检查更新，内置 GitHub API `HTTP 403/429` 无限流自动回退，下载后自动校验 `.sha256` 并原地重启升级。
+- **桌面小组件**：macOS 14+ 支持在桌面添加 *ThinkBook 状态* 小组件。
 
-- **扬声器调校** 需要 macOS 14.2 或更高版本，首次使用会请求一次“系统音频录制”权限。
-  音频只做实时处理，不会被录制。仅在内建扬声器上可用。**动态**模式会用 Apple 内置的本地声音分类器
-  判断正在播放的是人声还是音乐，并相应调整人声增强、音量均衡和均衡器，效果类似 Windows 上杜比的动态模式。
-- **小组件：** 在桌面上右键点按 → *编辑小组件…* → 搜索 *ThinkBook*。需要保持应用运行。
-- 开启 *截屏键* 后，**F10** 会占用 ⌘⇧S（“存储为”）。
+---
 
-## 命令行
+## 安装指南
 
-`tbctl`（在 DMG 的 *Command line* 文件夹里）可以在终端里做同样的操作：
+### 情况 A：已使用本机配套 EFI（推荐，最简单）
 
-```text
-tbctl status
-tbctl conservation|rapid|usb|fnlock on|off
-tbctl kbd off|low|high|auto
-tbctl perf saving|cooling|extreme
-tbctl ec [watch]          # 温度和风扇
-tbctl drivers             # 扬声器 / 麦克风驱动状态
-```
+如果你已使用 [`ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases) 的 **`v1.2.2`+**（独显直连 `main`）或 **`v1.0.2-igpu`+**（核显双卡 `igpu`）EFI，驱动 **`ThinkBookVPC.kext`** 与 **`SSDT-KBC0-MicMute.aml`** 已经内置好，**只需要安装主程序即可**：
 
-## 常见问题
+1. 前往 [Releases](https://github.com/Yangcheng811/thinkbook-toolbox/releases) 下载最新 `ThinkBookToolbox-<版本>.dmg`。
+2. 双击打开 DMG，将 **ThinkBook Toolbox** 拖入 **应用程序（Applications）** 文件夹并打开。
+3. 应用使用本地自签名（未经过 Apple 公证），首次打开若提示无法验证开发者，请右键点按应用 → **打开**，或在终端执行：
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/ThinkBookToolbox.app"
+   ```
 
-- **“驱动未加载”：** 检查 `config.plist` 里的 kext 条目，并确认 YogaSMC 已停用。
-- **没有温度或风扇读数：** 需要 EFI 中的 ThinkBookVPC 为 1.2.0 或更高版本。
-- **电池信息为空：** 添加 `SMCBatteryManager.kext`（VirtualSMC）和 ECEnabler。
-- **出现异常：** 从 `config.plist` 中删除 kext 条目并重启。
+### 情况 B：自行维护的 EFI（ThinkBook 16p G6 ADR 或 G4 IRH）
 
-## 编译
+1. 从 [Releases](https://github.com/Yangcheng811/thinkbook-toolbox/releases) 下载最新 `ThinkBookToolbox-<版本>.dmg`。
+2. **安装内核驱动 `ThinkBookVPC.kext`**：
+   - 将 DMG 中 `OpenCore kext/ThinkBookVPC.kext` 复制到 `EFI/OC/Kexts/`。
+   - 在 `config.plist → Kernel → Add` 中添加并启用 `ThinkBookVPC.kext`（可用 ProperTree 的 *OC Snapshot*）。
+   - 如果此前装有 `YogaSMC.kext`，请**停用或删除**它（两者都会绑定同一个 `VPC2004` ACPI 设备）。
+3. **可选：启用 F4 麦克风静音键与指示灯**：
+   - **AMD G6 ADR (`21U0`)**：复制 `OpenCore kext/SSDT-KBC0-MicMute.aml`（对应 `\_SB.PCI0.LPC0.KBC0`）到 `EFI/OC/ACPI/` 并在 `ACPI → Add` 启用。
+   - **Intel G4 IRH (`21J8`)**：复制 `OpenCore kext/SSDT-PS2K-MicMute.aml`（对应 `\_SB.PC00.LPCB.PS2K`）到 `EFI/OC/ACPI/` 并在 `ACPI → Add` 启用。
+4. 重启电脑，然后将 **ThinkBook Toolbox** 拖入 **应用程序** 文件夹运行（当前 macOS 账户需为管理员）。
 
-需要 Xcode 16 或更高版本。
+---
+
+## 完整使用教程
+
+### 1. 菜单栏主面板
+
+点击顶部菜单栏图标即可打开主面板，常用控制一目了然：
+
+<p align="center">
+  <img src="docs/screenshots/g6-adr-panel.jpg" width="380" alt="ThinkBook Toolbox 主面板" />
+</p>
+
+- **性能模式**：一键切换 **电池节能 / 智能散热 / 极致性能**（也支持直接按键盘 `Fn + Q` 循环切换），下方实时显示 `CPU / GPU` 温度与双风扇转速。
+- **扬声器调校**：打开开关后可选 **动态 / 电影 / 音乐 / 游戏 / 人声** 5 种模式。
+  - 需 macOS 14.2+，首次开启会请求一次「系统音频录制」权限；若界面提示未授权，点击 **重新请求** 并在系统设置中允许即可（音频仅实时处理，不会录制或保存；仅在内置扬声器输出时生效，插耳机自动暂停）。
+- **键盘快捷控制**：直接切换 **Fn 锁定**（无需按住 Fn 即可使用 F1–F12）与 **4 档背光**（关 / 低 / 高 / 自动）。
+- **底部按钮**：左侧 **驱动** 打开驱动与 EFI 管理中心，右侧齿轮图标打开 **设置（⌘,）**，电源图标退出应用。
+
+---
+
+### 2. 驱动监控与 OpenCore EFI 自动更新（G6 ADR）
+
+点击主面板左下角 **驱动** 打开 **ThinkBook 驱动** 窗口（右上角工具栏提供 **复制诊断报告** 与 **刷新** 按钮）：
+
+<p align="center">
+  <img src="docs/screenshots/g6-adr-drivers-efi.png" width="760" alt="ThinkBook 驱动 — 机型概览与 OpenCore EFI 自动更新" />
+</p>
+
+#### ① 机型概览与驱动诊断报告
+- 自动显示当前显卡运行模式（独显直连 / 混合双显）、macOS 版本号及驱动仓库直达按钮。
+- 点击右上角 **复制诊断报告** 图标，可将完整的 Markdown 硬件与驱动健康状态复制到剪贴板（**不含任何 SMBIOS 三码隐私**），方便提 Issue 或排查问题。
+
+#### ② OpenCore EFI 在线更新与历史版本回退
+- **自动识别分支**：自动读取当前 EFI 实际安装的分支（`独显直连 (main)` 或 `混合双显 (igpu)`）。切换到另一分支时，会明确提示当前已安装的是另一分支并显示 **切换到 vX.Y.Z…**，不会误报“已是最新”。
+- **多版本选择**：**目标版本** 下拉列表同时整合 GitHub Releases（最新正式版）与 [`VERSIONS.md`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/blob/main/VERSIONS.md)（全部历史版本），支持升级最新版或随时回退任意历史版本。
+- **查看更新日志**：点击左下角 **查看更新日志** 会打开独立分栏窗口，按 **全部版本 / 独显直连 / 混合双显** 浏览所有版本的精确更新时间、中英双语更新日志与 SHA-256（支持一键复制和一键选定该版本）。
+- **一键安全更新流程**：点击 **自动更新 EFI / 安装 / 切换到…** 并确认后，应用将自动：
+  1. 下载目标版本并强制校验 **SHA-256**（最新版校验 `ZIP SHA-256` + `EFI Tree SHA-256`，历史版校验确定性 `EFI Tree SHA-256`）。
+  2. 解压校验 `EFI/BOOT/BOOTx64.efi`、`EFI/OC/OpenCore.efi` 的 UEFI PE32+ 文件头、`plutil -lint config.plist` 与核心 kext 完整性。
+  3. 自动挂载 EFI 分区（若未挂载），并将现有 `EFI/BOOT` 与 `EFI/OC` 完整备份至 **`~/Documents/ThinkBookToolbox Backups/<时间戳>-efi-.../`**。
+  4. 自动保留你原有的真实 **SMBIOS**（`SystemProductName`、`SystemSerialNumber`、`MLB`、`SystemUUID`、`ROM` 等）、启动语言（`prev-lang:kbd`）以及 `-v` 开关状态。
+  5. **仅原子替换 `EFI/BOOT` 与 `EFI/OC`**（失败自动回滚），绝不触碰 `EFI/Microsoft`、`EFI/Lenovo` 等双系统目录。完成后重启即可引导新版 EFI。
+
+#### ③ 选择本地 EFI 文件并严格校验 SHA-256
+将 **安装来源** 切换为 **本地文件**，点击 **选择本地 EFI…** 选择任意本地 `.zip` 压缩包，后台立即同时核验：
+1. **SHA-256 核验**（满足以下任意一项方可通过）：
+   - 自动匹配全部 18 个官方版本的 `ZIP SHA-256` 或 `EFI Tree SHA-256`；
+   - 自动读取同目录 `.sha256` 文件，或点击 **选择 .sha256…** 手动指定；
+   - 在输入框手动粘贴 64 位 SHA-256。
+2. **OpenCore 结构核验**：验证 PE32+ 引导文件、合法 `config.plist` 与核心驱动。
+- **硬性安全拦截**：若 SHA-256 未核验/不匹配或结构不合法，安装按钮保持禁用，**拒绝安装**；点击安装时还会再次重算磁盘文件 SHA-256 后再执行备份、三码保留与替换。
+
+#### ④ 全量硬件与驱动实时状态
+
+向下滚动即可查看本机四大模块实时健康状态：
+
+<p align="center">
+  <img src="docs/screenshots/g6-adr-drivers-gpu-wifi.jpg" width="760" alt="显卡与 Wi-Fi 7 / 蓝牙 / 隔空投送实时状态" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/g6-adr-drivers-audio-platform.jpg" width="760" alt="音频与平台 / EC / 输入设备实时状态" />
+</p>
+
+- **显卡**：实时显示 `NullMoth`（`NVRM` / `NVAccel` / `NVRMFB` / `NVRMAGDC`）及混合双显下的 `RembrandtGfx`（独显直连 BIOS 模式下显示蓝色信息提示而非报错）。
+- **Wi-Fi 7、蓝牙与隔空投送**：显示 `WTLWireless` 版本、MT7925 频宽与 ABI、`awdl0` 信道与频宽、`WTLWirelessBt` / `BlueToolFixup` / `LegionBtFix` 版本，以及 `BTLEAdvFixup` 实时广播与 IRK 管道计数。
+- **音频**：显示声卡 `17AA:3E22`（ALC3287/ALC257）、`Lilu` / `AppleALC`、`Layout 18`、`SimpleHDA` 已发布音频引擎数与 `NMXAudio`（HDMI/DP 音频）。
+- **平台、EC 与输入设备**：显示 `ThinkBookVPC`（含 `ACPI EC (CPUT/GPUT/FANS/FA2S)` 实时字段）、`ForgedInvariant`、`VirtualSMC` / `SMCBatteryManager`、`VoodooI2C` / `VoodooPS2`、`USBToolBox` / `NVMeFix` 等。
+
+> **注**：在 Intel **ThinkBook 16p G4 IRH (`17AA:38AB`)** 上，「驱动」窗口会自动保留原版 G4 扬声器与内置麦克风驱动安装界面。
+
+---
+
+### 3. 一键切换 `-v` 啰嗦模式启动
+
+在 **「驱动 → OpenCore EFI 与自动更新」** 或 **「设置 → 通用 → OpenCore EFI 更新」** 中均可直接切换 **以 `-v` 啰嗦模式启动** 开关（两端实时同步）：
+
+- **开启**：在 `EFI/OC/config.plist` 的 `boot-args` 中加入独立 `-v` 参数，重启后开机将滚动显示内核启动日志，便于排错。
+- **关闭**：仅移除独立的 `-v` 词元，**绝不影响** `-vi2c-force-polling` 等其他带 `-v` 前缀的参数。
+- **安全机制**：若 EFI 分区未挂载会自动挂载；每次修改前自动备份原 `config.plist` 到 `文稿/ThinkBookToolbox Backups/`，并通过 `plutil -lint` 与 SHA-256 校验后原子写入。
+
+---
+
+### 4. 设置窗口（通用 / 键盘 / 电池）
+
+点击主面板右下角齿轮图标（或按 `⌘,`）打开设置：
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/g6-adr-settings-general.jpg" alt="设置 — 通用" /><br/><sub><b>通用与自动更新</b></sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/g6-adr-settings-keyboard.png" alt="设置 — 键盘" /><br/><sub><b>键盘与静音灯</b></sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/g6-adr-settings-battery.jpg" alt="设置 — 电池" /><br/><sub><b>电池健康与养护</b></sub></td>
+  </tr>
+</table>
+
+- **通用**：
+  - **登录时启动**、**启动时重新应用性能模式**、**面板外观**（自动 / 深色 / 浅色）。
+  - **更新**：独立开关 **自动检查应用更新**，或点 **检查更新…** 手动检查；发现新版时弹出完整双语更新日志窗口，由你选择 **稍后** 或 **下载并更新**（内置 GitHub API `HTTP 403/429` 无限流自动回退）。
+  - **OpenCore EFI 更新**（G6 ADR）：独立开关 **自动检查驱动 / EFI 更新**、快捷切换 **以 `-v` 啰嗦模式启动**、查看当前 EFI 状态并一键打开 EFI 更新页。
+- **键盘**：
+  - **静音键与指示灯**：F1（扬声器静音）与 F4（麦克风静音，需配套 SSDT）状态灯与 macOS 同步。
+  - **截屏键**：F10 区域截屏到剪贴板（会占用 `⌘⇧S`），PrtSc 打开系统截屏工具栏。
+- **电池**：
+  - 实时查看电量、充放电功率、健康度、循环次数与电池温度。
+  - **养护模式**：充到约 80% 停止充电以延长电池寿命（开启快充时会自动关闭养护模式）。
+  - **快速充电**：加速充电。
+  - **USB 常供电**：睡眠时继续为 USB 设备供电。
+
+---
+
+### 5. 桌面小组件与快捷键浮窗
+
+- **桌面小组件（macOS 14+）**：在桌面空白处右键 → **编辑小组件…** → 搜索 **ThinkBook**，添加 *ThinkBook 状态* 小组件即可在桌面直接查看性能模式、温度、风扇与扬声器调校（需保持菜单栏应用运行）。
+- **快捷键浮窗**：按下 `Fn + 空格`（背光）、`Fn + Esc`（Fn 锁定）、`Fn + Q`（性能模式）或 `F4`（麦克风静音）时，屏幕下方会自动弹出与 macOS 原生风格一致的液态玻璃提示浮窗。
+
+---
+
+### 6. 命令行工具 `tbctl`
+
+打开 DMG 中的 `Command line` 文件夹，双击 `Install tbctl.command` 将 `tbctl` 安装到 `/usr/local/bin/tbctl` 后，可在终端直接控制全部功能：
 
 ```bash
-bash build.sh       # dist/ThinkBookVPC.kext、ThinkBookToolbox.app、tbctl
-bash make-dmg.sh    # dist/ThinkBookToolbox-<版本>.dmg
+# 查看硬件、性能模式、电池与电源设置
+tbctl status
+
+# 电池与键盘开关
+tbctl conservation on|off
+tbctl rapid on|off
+tbctl usb on|off
+tbctl fnlock on|off
+tbctl kbd off|low|high|auto
+
+# 性能模式（saving=电池节能, cooling=智能散热, extreme=极致性能）
+tbctl perf saving|cooling|extreme
+
+# 实时查看 EC 温度与风扇原始数据
+tbctl ec [watch]
+
+# 查看全套驱动状态 / 导出 Markdown 诊断报告
+tbctl drivers
+tbctl drivers --report
+
+# 检查 GitHub OpenCore EFI 更新（支持指定 discrete / hybrid 分支）
+tbctl efi-check [discrete|hybrid]
+
+# 校验本地 EFI 压缩包的 SHA-256 与 OpenCore 结构
+tbctl efi-verify /path/to/EFI.zip [expected-sha256]
+
+# 查看或切换 OpenCore -v 啰嗦模式启动
+tbctl verbose [on|off]
 ```
 
-与联想无关。使用风险自负。
+---
 
+## 常见问题排查
+
+- **提示「驱动未加载」**：确认 `EFI/OC/Kexts/ThinkBookVPC.kext` 已在 `config.plist → Kernel → Add` 启用并重启，且已停用 `YogaSMC.kext`。
+- **无温度或风扇读数**：确保 EFI 中的 `ThinkBookVPC.kext` 为 `v1.2.0` 或更高版本（G6 ADR 需 `v1.3.0`+）。
+- **扬声器调校提示缺少权限**：点击界面中的 **重新请求**，在 *系统设置 → 隐私与安全性 → 录屏与系统录音* 中允许 **ThinkBook Toolbox**（应用更新后若开关看起来仍是打开状态，关闭再重新打开一次即可）。
+- **电池信息为空**：确认 EFI 已加载 `VirtualSMC.kext` 与 `SMCBatteryManager.kext`。
+- **更新 EFI 后想回退**：所有历史版本均可在「驱动」页面在线回退，同时每次修改前的完整旧 EFI 已保存在 `~/Documents/ThinkBookToolbox Backups/`。
+- **出现异常想彻底还原**：从 `config.plist` 移除 `ThinkBookVPC.kext`（如需则重新启用 `YogaSMC.kext`）后重启即可。
+
+---
+
+## 从源码编译
+
+需要 Xcode 16 或 Xcode Command Line Tools（macOS 13+）：
+
+```bash
+bash build.sh       # 编译输出 dist/ThinkBookVPC.kext、dist/ThinkBookToolbox.app、dist/tbctl
+bash make-dmg.sh    # 打包输出 dist/ThinkBookToolbox-<版本>.dmg 与 .sha256
+```
+
+- 技术细节与逆向文档见 [docs/details.md](docs/details.md) 与 [docs/vantage-reverse-engineering.md](docs/vantage-reverse-engineering.md)。
+- `ThinkBookVPC.kext` 仅允许白名单内的联想标准固件调用，对 EC 传感器保持只读访问，绝不直接写入 EC 寄存器。
+
+本项目与联想（Lenovo）无关，使用风险自负。
 
 <a href="https://www.star-history.com/#pandariayu/thinkbook-toolbox&Date">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=pandariayu/thinkbook-toolbox&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=pandariayu/thinkbook-toolbox&type=Date" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=pandariayu/thinkbook-toolbox&type=Date&theme=light" />
     <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=pandariayu/thinkbook-toolbox&type=Date" />
   </picture>
 </a>
