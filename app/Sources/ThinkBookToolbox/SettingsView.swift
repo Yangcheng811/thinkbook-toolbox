@@ -51,6 +51,17 @@ private struct GeneralSettings: View {
             if model.isG6ADR {
                 Section {
                     Toggle("Automatically check for EFI updates", isOn: $model.autoCheckEFIUpdates)
+                    Toggle(isOn: Binding(
+                        get: { model.verboseBoot.enabled },
+                        set: { model.setVerboseBoot($0) }
+                    )) {
+                        Text("Verbose boot (-v)")
+                        Text("Show kernel boot log on startup (modifies config.plist, takes effect after restart)")
+                    }
+                    .disabled(model.updatingVerboseBoot)
+                    if let note = model.verboseBootNote {
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
                     LabeledContent("OpenCore EFI") {
                         if model.checkingEFI {
                             HStack(spacing: 6) {

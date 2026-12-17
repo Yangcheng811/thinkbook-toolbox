@@ -19,6 +19,7 @@ tbctl — ThinkBook toolbox command line
   tbctl drivers [--report]                      hardware & driver status (or Markdown report), EFI partitions
   tbctl efi-check [discrete|hybrid]             check GitHub Releases for OpenCore EFI updates (G6 ADR)
   tbctl efi-verify <efi.zip> [sha256]           verify local EFI archive SHA-256 and OpenCore structure
+  tbctl verbose [on|off]                        show or toggle OpenCore -v verbose boot flag in config.plist
   tbctl speakers-plan <config.plist> [out.plist] dry run of the speaker config merge
   tbctl speakers-install <mounted-EFI> [SimpleHDA.kext]   install the speaker drivers (asks for your password)
 """
@@ -130,6 +131,22 @@ if cmd == "efi-verify" {
         }
     }
     sem.wait()
+    exit(0)
+}
+if cmd == "verbose" {
+    let efi = EFIPartition.list().first
+    if let arg = args.dropFirst().first {
+        guard let efi else { fail("No EFI partition found.") }
+        do {
+            let status = try EFIUpdater.setVerboseBoot(onOff(arg), on: efi) { print($0) }
+            print("verbose boot (-v): \(status.enabled ? "on" : "off") (config.plist)")
+        } catch {
+            fail("error: \(error)")
+        }
+    } else {
+        let status = EFIUpdater.readVerboseBoot(efi: efi)
+        print("verbose boot (-v): \(status.enabled ? "on" : "off") (\(status.source == .configPlist ? "config.plist" : "nvram"))")
+    }
     exit(0)
 }
 if cmd == "speakers-plan" {

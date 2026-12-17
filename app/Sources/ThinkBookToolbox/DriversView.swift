@@ -7,6 +7,7 @@ final class Box<T>: @unchecked Sendable { var value: T? }
 
 extension Notification.Name {
     static let thinkBookEFICheckUpdated = Notification.Name("thinkBookEFICheckUpdated")
+    static let thinkBookVerboseBootUpdated = Notification.Name("thinkBookVerboseBootUpdated")
 }
 
 enum EFISourceMode: String, CaseIterable, Identifiable {
@@ -44,6 +45,7 @@ final class DriversModel: ObservableObject {
     @Published var efiCheckError: String?
     @Published var lastBackupURL: URL?
     @Published var confirmEFIUpdate = false
+    @Published var verboseBoot = EFIUpdater.readVerboseBoot(efi: nil)
 
     // Local archive verification state
     @Published var localArchiveURL: URL?
@@ -76,6 +78,8 @@ final class DriversModel: ObservableObject {
         if selectedEFI == nil || !efis.contains(where: { $0.device == selectedEFI }) {
             selectedEFI = efis.first?.device
         }
+        verboseBoot = EFIUpdater.readVerboseBoot(efi: efi)
+        NotificationCenter.default.post(name: .thinkBookVerboseBootUpdated, object: verboseBoot)
         if let check = efiCheck {
             let installed = EFIUpdater.installedVersion(efi: efi, channel: efiChannel)
             let higher = installed.map { EFIUpdater.isNewer(check.latest.version, than: $0) } ?? false
@@ -235,6 +239,14 @@ final class DriversModel: ObservableObject {
         } then: { [weak self] in
             self?.lastBackupURL = backupBox.value
             self?.refresh()
+        }
+    }
+
+    func setVerboseBoot(_ enabled: Bool) {
+        guard let targetEFI = efi else { return }
+        let title = enabled ? L("Enable verbose boot (-v)") : L("Disable verbose boot (-v)")
+        perform(title) { log in
+            try EFIUpdater.setVerboseBoot(enabled, on: targetEFI, log: log)
         }
     }
 
@@ -520,6 +532,15 @@ struct DriversView: View {
                         Button("Mount EFI…", action: model.mount)
                             .controlSize(.small)
                     }
+                }
+                Toggle(isOn: Binding(
+                    get: { model.verboseBoot.enabled },
+                    set: { model.setVerboseBoot($0) }
+                )) {
+                    Text("Verbose boot (-v)")
+                    Text(model.verboseBoot.source == .configPlist
+                         ? "Show kernel boot log on startup (modifies config.plist, takes effect after restart)"
+                         : "Show kernel boot log on startup (toggling updates EFI/OC/config.plist, takes effect after restart)")
                 }
             } else {
                 Text("No EFI partition found. Mount your OpenCore USB stick in Finder, then click Refresh.")

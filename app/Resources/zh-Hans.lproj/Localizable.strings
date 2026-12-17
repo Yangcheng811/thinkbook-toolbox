@@ -420,3 +420,17 @@
 "ZIP SHA-256 verified (%@…)." = "ZIP SHA-256 校验通过（%@…）。";
 "Verifying EFI Tree SHA-256…" = "正在校验 EFI 目录树 SHA-256…";
 "EFI Tree SHA-256 verified (%@…)." = "EFI 目录树 SHA-256 校验通过（%@…）。";
+
+/* Verbose Boot (-v) */
+"Preserved verbose boot (-v) flag." = "已保留 -v 啰嗦模式启动参数。";
+"Verbose boot (-v)" = "以 -v 啰嗦模式启动";
+"Show kernel boot log on startup (modifies config.plist, takes effect after restart)" = "开机显示内核启动日志，便于排错（修改 config.plist，重启生效）";
+"Show kernel boot log on startup (toggling updates EFI/OC/config.plist, takes effect after restart)" = "开机显示内核启动日志，便于排错（切换会自动更新 EFI/OC/config.plist，重启生效）";
+"Enable verbose boot (-v)" = "开启 -v 啰嗦模式启动";
+"Disable verbose boot (-v)" = "关闭 -v 啰嗦模式启动";
+"Verbose boot (-v) is already enabled in config.plist." = "config.plist 中已开启 -v 啰嗦模式启动。";
+"Verbose boot (-v) is already disabled in config.plist." = "config.plist 中已关闭 -v 啰嗦模式启动。";
+"Enabled verbose boot (-v) in EFI/OC/config.plist. Restart to apply." = "已在 EFI/OC/config.plist 中开启 -v 啰嗦模式启动，重启后生效。";
+"Disabled verbose boot (-v) in EFI/OC/config.plist. Restart to apply." = "已在 EFI/OC/config.plist 中关闭 -v 啰嗦模式启动，重启后生效。";
+"Enabled -v in config.plist (restart to apply)." = "已在 config.plist 中开启 -v（重启生效）。";
+"Disabled -v in config.plist (restart to apply)." = "已在 config.plist 中关闭 -v（重启生效）。";

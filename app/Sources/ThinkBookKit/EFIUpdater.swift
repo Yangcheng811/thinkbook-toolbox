@@ -136,6 +136,22 @@ public struct LocalEFIVerification: Equatable, Sendable {
     }
 }
 
+public struct VerboseBootStatus: Equatable, Sendable {
+    public enum Source: Equatable, Sendable {
+        case configPlist
+        case nvram
+    }
+    public let enabled: Bool
+    public let source: Source
+    public let bootArgs: String
+
+    public init(enabled: Bool, source: Source, bootArgs: String) {
+        self.enabled = enabled
+        self.source = source
+        self.bootArgs = bootArgs
+    }
+}
+
 public enum EFIUpdateError: Error, CustomStringConvertible {
     case badResponse(String)
     case noRelease(EFIChannel)
@@ -725,19 +741,144 @@ public enum EFIUpdater {
         let appleGuid = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
         if let oldNV = oldCfg["NVRAM"] as? [String: Any],
            let oldAdd = oldNV["Add"] as? [String: Any],
-           let oldVars = oldAdd[appleGuid] as? [String: Any],
-           let prevLang = oldVars["prev-lang:kbd"] {
+           let oldVars = oldAdd[appleGuid] as? [String: Any] {
             var newNV = newCfg["NVRAM"] as? [String: Any] ?? [:]
             var newAdd = newNV["Add"] as? [String: Any] ?? [:]
             var newVars = newAdd[appleGuid] as? [String: Any] ?? [:]
-            newVars["prev-lang:kbd"] = prevLang
+
+            if let prevLang = oldVars["prev-lang:kbd"] {
+                newVars["prev-lang:kbd"] = prevLang
+                log(L("Preserved NVRAM boot language (prev-lang:kbd)."))
+            }
+            if let oldArgs = oldVars["boot-args"] as? String, hasVerboseFlag(oldArgs),
+               let newArgs = newVars["boot-args"] as? String, !hasVerboseFlag(newArgs) {
+                newVars["boot-args"] = "-v " + newArgs
+                log(L("Preserved verbose boot (-v) flag."))
+            }
+
             newAdd[appleGuid] = newVars
             newNV["Add"] = newAdd
             newCfg["NVRAM"] = newNV
-            log(L("Preserved NVRAM boot language (prev-lang:kbd)."))
         }
 
         return try PropertyListSerialization.data(fromPropertyList: newCfg, format: .xml, options: 0)
+    }
+
+    // MARK: - Verbose Boot (-v) Toggle
+
+    private static let appleNVRAMGuid = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
+
+    /// Exact token check so flags like `-vi2c-force-polling` are never mistaken for `-v`.
+    public static func hasVerboseFlag(_ bootArgs: String) -> Bool {
+        bootArgs.split(whereSeparator: \.isWhitespace).contains("-v")
+    }
+
+    /// Reads `-v` status from mounted EFI's `config.plist` if available, falling back to live NVRAM.
+    public static func readVerboseBoot(efi: EFIPartition?) -> VerboseBootStatus {
+        if let cfgURL = efi?.configURL,
+           let data = try? Data(contentsOf: cfgURL),
+           let cfg = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+           let nv = cfg["NVRAM"] as? [String: Any],
+           let add = nv["Add"] as? [String: Any],
+           let vars = add[appleNVRAMGuid] as? [String: Any],
+           let args = vars["boot-args"] as? String {
+            return VerboseBootStatus(enabled: hasVerboseFlag(args), source: .configPlist, bootArgs: args)
+        }
+        let liveArgs = Registry.nvram("\(appleNVRAMGuid):boot-args")
+            .map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)) } ?? ""
+        return VerboseBootStatus(enabled: hasVerboseFlag(liveArgs), source: .nvram, bootArgs: liveArgs)
+    }
+
+    private static let configSwapScript = #"""
+    set -euo pipefail
+    CFG="$1"
+    NEW_CFG="$2"
+    WANT_HASH="$3"
+
+    GOT_HASH=$(/usr/bin/shasum -a 256 "$CFG" | /usr/bin/cut -d' ' -f1)
+    if [ "$GOT_HASH" != "$WANT_HASH" ]; then
+      echo "config.plist changed since it was read; aborting." >&2
+      exit 1
+    fi
+    /usr/bin/plutil -lint "$NEW_CFG" >/dev/null
+    cp "$NEW_CFG" "$CFG.tbt-new"
+    /usr/bin/plutil -lint "$CFG.tbt-new" >/dev/null
+    mv "$CFG.tbt-new" "$CFG"
+    """#
+
+    /// Safely adds or removes the exact `-v` boot argument in `EFI/OC/config.plist` (auto-mounting EFI if needed,
+    /// backing up `config.plist` first, and validating with `plutil -lint`). Takes effect on next reboot.
+    @discardableResult
+    public static func setVerboseBoot(_ enabled: Bool, on initialEFI: EFIPartition, log: @escaping Log) throws -> VerboseBootStatus {
+        let fm = FileManager.default
+        var efi = initialEFI
+        if efi.mountPoint == nil {
+            log(L("Mounting EFI partition %@…", efi.device))
+            try mountEFI(efi.device, log: log)
+            if let refreshed = EFIPartition.list().first(where: { $0.device == efi.device }), refreshed.mountPoint != nil {
+                efi = refreshed
+            } else {
+                throw EFIUpdateError.mountFailed(efi.device)
+            }
+        }
+        guard let cfgURL = efi.configURL, fm.fileExists(atPath: cfgURL.path) else {
+            throw EFIUpdateError.invalidArchive("EFI/OC/config.plist not found")
+        }
+
+        let oldData = try Data(contentsOf: cfgURL)
+        let originalHash = SHA256.hash(data: oldData).map { String(format: "%02x", $0) }.joined()
+        guard var cfg = try PropertyListSerialization.propertyList(from: oldData, format: nil) as? [String: Any] else {
+            throw ShellError(L("config.plist is not a dictionary"))
+        }
+
+        var nv = cfg["NVRAM"] as? [String: Any] ?? [:]
+        var add = nv["Add"] as? [String: Any] ?? [:]
+        var vars = add[appleNVRAMGuid] as? [String: Any] ?? [:]
+        let oldArgs = (vars["boot-args"] as? String) ?? ""
+        var tokens = oldArgs.split(whereSeparator: \.isWhitespace).map(String.init).filter { $0 != "-v" }
+        if enabled { tokens.insert("-v", at: 0) }
+        let newArgs = tokens.joined(separator: " ")
+
+        if hasVerboseFlag(oldArgs) == enabled {
+            log(enabled ? L("Verbose boot (-v) is already enabled in config.plist.")
+                        : L("Verbose boot (-v) is already disabled in config.plist."))
+            return VerboseBootStatus(enabled: enabled, source: .configPlist, bootArgs: oldArgs)
+        }
+
+        vars["boot-args"] = newArgs
+        add[appleNVRAMGuid] = vars
+        nv["Add"] = add
+        cfg["NVRAM"] = nv
+
+        let newData = try PropertyListSerialization.data(fromPropertyList: cfg, format: .xml, options: 0)
+        let work = fm.temporaryDirectory.appendingPathComponent("ThinkBookToolbox-verbose-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+        let stagedCfg = work.appendingPathComponent("config.plist")
+        try newData.write(to: stagedCfg, options: .atomic)
+        try Shell.run("/usr/bin/plutil", ["-lint", stagedCfg.path])
+
+        // Backup existing config.plist before editing
+        let volLabel = efi.volumeName.isEmpty ? efi.device : efi.volumeName
+        let backup = backupsRoot.appendingPathComponent("\(timestamp())-bootargs-\(volLabel)", isDirectory: true)
+        try fm.createDirectory(at: backup, withIntermediateDirectories: true)
+        try oldData.write(to: backup.appendingPathComponent("config.plist"))
+        log(L("Backed up config.plist to %@", backup.path))
+
+        if fm.isWritableFile(atPath: cfgURL.deletingLastPathComponent().path) {
+            try Shell.run("/bin/sh", ["-c", configSwapScript, "--", cfgURL.path, stagedCfg.path, originalHash])
+        } else {
+            try Shell.runAsAdmin(
+                script: configSwapScript,
+                arguments: [cfgURL.path, stagedCfg.path, originalHash],
+                prompt: "ThinkBook Toolbox needs administrator access to update boot-args in EFI/OC/config.plist.",
+                onLine: log
+            )
+        }
+
+        log(enabled ? L("Enabled verbose boot (-v) in EFI/OC/config.plist. Restart to apply.")
+                    : L("Disabled verbose boot (-v) in EFI/OC/config.plist. Restart to apply."))
+        return VerboseBootStatus(enabled: enabled, source: .configPlist, bootArgs: newArgs)
     }
 
     // MARK: - Download, Verify, Backup, Merge & Atomic Install
