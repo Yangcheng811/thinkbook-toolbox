@@ -18,6 +18,7 @@ tbctl — ThinkBook toolbox command line
   tbctl ec [watch [seconds]]                    EC RAM dump (kext 1.2+); watch highlights bytes that change
   tbctl drivers [--report]                      hardware & driver status (or Markdown report), EFI partitions
   tbctl efi-check [discrete|hybrid]             check GitHub Releases for OpenCore EFI updates (G6 ADR)
+  tbctl efi-verify <efi.zip> [sha256]           verify local EFI archive SHA-256 and OpenCore structure
   tbctl speakers-plan <config.plist> [out.plist] dry run of the speaker config merge
   tbctl speakers-install <mounted-EFI> [SimpleHDA.kext]   install the speaker drivers (asks for your password)
 """
@@ -96,6 +97,33 @@ if cmd == "efi-check" {
             print("Latest      \(res.latest.tag)  (\(res.latest.zipName))")
             if let sha = res.latest.expectedSHA256 { print("SHA-256     \(sha)") }
             print("Status      \(res.isHigherVersion ? "update available" : (res.installedVersion != nil ? "up to date" : "ready to install"))")
+            if res.releases.count > 1 {
+                print("Available   " + res.releases.map(\.tag).joined(separator: ", "))
+            }
+        } catch {
+            FileHandle.standardError.write("error: \(error)\n".data(using: .utf8)!)
+            exit(1)
+        }
+    }
+    sem.wait()
+    exit(0)
+}
+if cmd == "efi-verify" {
+    guard args.count >= 2 else { fail(usage) }
+    let fileURL = URL(fileURLWithPath: args[1])
+    let manualSHA = args.count >= 3 ? args[2] : nil
+    let sem = DispatchSemaphore(value: 0)
+    Task {
+        defer { sem.signal() }
+        let known = (try? await EFIUpdater.check(channel: .discrete))?.allChannelReleases ?? []
+        do {
+            let v = try EFIUpdater.verifyLocalArchive(at: fileURL, knownReleases: known, manualSHA256: manualSHA)
+            print("File        \(v.fileName) (\(v.fileSize) bytes)")
+            print("SHA-256     \(v.actualSHA256)")
+            print("Checksum    \(v.checksumStatus)")
+            print("Structure   \(v.structureValid ? "OK (\(v.kextCount) enabled kexts, \(v.detectedChannel?.title ?? "?"))" : "FAILED (\(v.structureError ?? "unknown"))")")
+            print("Installable \(v.canInstall ? "YES" : "NO")")
+            if !v.canInstall { exit(2) }
         } catch {
             FileHandle.standardError.write("error: \(error)\n".data(using: .utf8)!)
             exit(1)
