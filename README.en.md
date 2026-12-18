@@ -4,6 +4,8 @@
 
 **English** | [简体中文](README.md)
 
+![Co-built with Google Antigravity (Gemini)](https://img.shields.io/badge/Co--built%20with-Google%20Antigravity%20(Gemini)-4285F4?logo=googlegemini&logoColor=white)
+
 A native macOS menu-bar replacement for Lenovo Vantage on the **ThinkBook 16p 2025 G6 ADR (`21U0`, AMD Ryzen 9 8945HX)** and **ThinkBook 16p G4 IRH (`21J8`)** running macOS via OpenCore.
 
 > [!NOTE]
@@ -209,6 +211,14 @@ bash make-dmg.sh    # Packages dist/ThinkBookToolbox-<version>.dmg and .sha256
 Technical internals and reverse-engineering notes: [docs/details.md](docs/details.md) and [docs/vantage-reverse-engineering.md](docs/vantage-reverse-engineering.md).
 
 `ThinkBookVPC.kext` only allows a strict whitelist of Lenovo firmware calls and exposes EC sensors read-only; it never writes directly to EC registers.
+
+## Contributors & Credits
+
+- **[@pandariayu](https://github.com/pandariayu)** — Original author of `thinkbook-toolbox` and `ThinkBookVPC.kext`
+- **[@Yangcheng811](https://github.com/Yangcheng811)** — ThinkBook 16p 2025 G6 ADR (`21U0`) port maintainer & hardware testing
+- **Google Antigravity (Gemini)** — Co-developed G6 ADR AMD EC0 support, tailored Drivers dashboard, safe OpenCore EFI Auto-Updater, `-v` verbose boot toggle & bilingual documentation
+
+---
 
 Not affiliated with Lenovo. Use at your own risk.
 

@@ -4,6 +4,8 @@
 
 [English](README.en.md) | **简体中文**
 
+![由 Google Antigravity（反重力）协作开发](https://img.shields.io/badge/%E5%8D%8F%E4%BD%9C%E5%BC%80%E5%8F%91-Google%20Antigravity%20(%E5%8F%8D%E9%87%8D%E5%8A%9B)-4285F4?logo=googlegemini&logoColor=white)
+
 适用于 **ThinkBook 16p 2025 G6 ADR (`21U0`, AMD Ryzen 9 8945HX)** 与 **ThinkBook 16p G4 IRH (`21J8`)** 的 macOS 版 Lenovo Vantage 原生替代工具，常驻菜单栏，采用 macOS 液态玻璃原生界面。
 
 > [!NOTE]
@@ -249,6 +251,14 @@ bash make-dmg.sh    # 打包输出 dist/ThinkBookToolbox-<版本>.dmg 与 .sha25
 
 - 技术细节与逆向文档见 [docs/details.md](docs/details.md) 与 [docs/vantage-reverse-engineering.md](docs/vantage-reverse-engineering.md)。
 - `ThinkBookVPC.kext` 仅允许白名单内的联想标准固件调用，对 EC 传感器保持只读访问，绝不直接写入 EC 寄存器。
+
+## 贡献者与致谢
+
+- **[@pandariayu](https://github.com/pandariayu)** — `thinkbook-toolbox` 原作者（ThinkBook 16p G4 IRH 原生控制中心与 `ThinkBookVPC.kext` 架构）
+- **[@Yangcheng811](https://github.com/Yangcheng811)** — ThinkBook 16p 2025 G6 ADR (`21U0`) 适配维护与实机验证
+- **Google Antigravity（Gemini 反重力）** — 协作完成 G6 ADR AMD EC0 适配、专属驱动监控页、OpenCore EFI 自动更新器、`-v` 开关与中英双语文档
+
+---
 
 本项目与联想（Lenovo）无关，使用风险自负。
 
