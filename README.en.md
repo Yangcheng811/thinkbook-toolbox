@@ -9,9 +9,9 @@
 A native macOS menu-bar replacement for Lenovo Vantage on the **ThinkBook 16p 2025 G6 ADR (`21U0`, AMD Ryzen 9 8945HX)** and **ThinkBook 16p G4 IRH (`21J8`)** running macOS via OpenCore.
 
 > [!NOTE]
-> **ThinkBook 16p 2025 G6 ADR (`21U0`) Edition (`v3.1.0`)**:
-> - `ThinkBookVPC.kext` preserves Intel G4 MMIO (`0xFE0B0400`) detection and adds a read-only AMD `EC0` ACPI named-field fallback (`CPUT`/`GPUT`/`FANS`/`FA2S`), paired with `acpi/SSDT-KBC0-MicMute.aml` (`\_SB.PCI0.LPC0.KBC0`).
-> - Adds a tailored **G6 ADR Drivers Dashboard**, **OpenCore EFI Auto-Updater & Local SHA-256 Verifier**, **Standalone All-Versions Changelog Window**, and a safe **OpenCore `-v` Verbose Boot Toggle** (automatically falling back to the original G4 speaker/mic UI on Intel G4 IRH).
+> **ThinkBook 16p 2025 G6 ADR (`21U0`) Edition (`v3.1.1`)**:
+> - Syncs all upstream `v2.1.0-beta.3` features: **`ThinkBookVPC.kext 1.5.0`** (read-only ACPI `CPUT`/`GPUT`/`FANS`/`FA2S` + `VPCMailbox` event bits with **out-of-the-box `Fn + Q` power-mode cycling on G6 ADR via bit 0**), **Factory X-Rite Color Calibration** (`Settings → Display` / `tbctl color`), **10-minute Temperature & Fan history charts**, **Power mode follows charger**, **Charger wattage check**, and **macOS 26 Shortcuts & Control Center controls**.
+> - Retains our tailored **G6 ADR Drivers Dashboard**, **OpenCore EFI Auto-Updater & Local SHA-256 Verifier**, **Standalone All-Versions Changelog Window**, and safe **OpenCore `-v` Verbose Boot Toggle** (automatically falling back to the original G4 speaker/mic UI on Intel G4 IRH).
 > - Adaptation assisted by **Gemini Antigravity**. Companion EFI repo: [`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh).
 
 > [!CAUTION]
@@ -185,6 +185,8 @@ tbctl drivers [--report]              # Driver status or Markdown diagnostic rep
 tbctl efi-check [discrete|hybrid]     # Check GitHub Releases + VERSIONS.md for EFI updates
 tbctl efi-verify <efi.zip> [sha256]   # Verify local EFI archive SHA-256 and structure
 tbctl verbose [on|off]                # Inspect or toggle OpenCore -v verbose boot flag
+tbctl color [install [file.icm] | off] # Factory X-Rite color calibration from Windows partition
+tbctl fnq-bit [0-15|off]              # Fn+Q VPC event bit (defaults to bit 0 on G6 ADR)
 ```
 
 ---

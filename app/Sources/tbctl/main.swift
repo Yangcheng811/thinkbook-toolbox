@@ -16,6 +16,8 @@ tbctl — ThinkBook toolbox command line
   tbctl led speaker|mic on|off                  set a mute-key light
   tbctl screenshot-keys [on|off]                F10 = area to clipboard (⌘⇧S), PrtSc (F13) = screenshot toolbar
   tbctl ec [watch [seconds]]                    EC RAM dump (kext 1.2+); watch highlights bytes that change
+  tbctl color [install [file.icm] | off]        factory X-Rite color calibration for the panel
+  tbctl fnq-bit [0-15|off]                      VPC event bit that means Fn+Q (G6 ADR defaults to bit 0)
   tbctl drivers [--report]                      hardware & driver status (or Markdown report), EFI partitions
   tbctl efi-check [discrete|hybrid]             check GitHub Releases for OpenCore EFI updates (G6 ADR)
   tbctl efi-verify <efi.zip> [sha256]           verify local EFI archive SHA-256 and OpenCore structure
@@ -56,14 +58,58 @@ if cmd == "screenshot-keys" {
     print("screenshot keys: \(ScreenshotKeys.isOn ? "on" : "off")")
     exit(0)
 }
+if cmd == "fnq-bit" {
+    // tbctl fnq-bit [0-15 | off]: which VPC event bit means Fn+Q (G6 ADR; the G4 uses WEID 0xF4)
+    if let a = args.dropFirst().first {
+        if a == "off" { FnQKey.vpcBit = nil }
+        else if let n = Int(a), (0...15).contains(n) { FnQKey.vpcBit = n }
+        else { fail(usage) }
+    }
+    print("Fn+Q VPC bit: \(FnQKey.vpcBit.map(String.init) ?? "not set") (the app picks it up on the next key press)")
+    exit(0)
+}
+if cmd == "color" {
+    // tbctl color [install [file.icm] | off]
+    func describe(_ p: ColorCalibration.Profile) {
+        print("  profile   \(p.url.path)")
+        print("  panel     \([p.panelVendor, p.panelCode].compactMap { $0 }.joined(separator: " "))")
+        if let m = p.deltaEMean, let x = p.deltaEMax { print(String(format: "  accuracy  dE2000 %.2f average, %.2f worst", m, x)) }
+        if let b = p.calibratedBrightness { print("  measured  \(b)% brightness" + (p.targetLuminance.map { String(format: ", %.0f nits", $0) } ?? "")) }
+    }
+    do {
+        switch args.dropFirst().first {
+        case nil:
+            let display = ColorCalibration.panel()
+            print("display     \(display.map { "\($0.vendorCode) \($0.modelCode)\($0.isBuiltIn ? " (built-in)" : "")" } ?? "not found")")
+            print("factory cal \(ColorCalibration.isActive() ? "on" : "off")")
+            if let u = ColorCalibration.activeProfileURL() { print("profile     \(u.path)") }
+            let found = ColorCalibration.findOnWindowsVolumes()
+            print(found.isEmpty ? "No factory profile on a mounted Windows partition." : "Found on Windows:")
+            for u in found { if let p = try? ColorCalibration.inspect(u) { describe(p) } }
+        case "install":
+            let url = args.count > 2 ? URL(fileURLWithPath: args[2]) : ColorCalibration.findOnWindowsVolumes().first
+            guard let url else { throw ColorCalibration.Failure.notFound }
+            let p = try ColorCalibration.inspect(url)
+            describe(p)
+            let dest = try ColorCalibration.install(p)
+            print("Installed \(dest.path) and set it for the panel.")
+        case "off":
+            try ColorCalibration.revert()
+            print("Factory calibration off.")
+        default:
+            fail(usage)
+        }
+    } catch { fail("error: \(error)") }
+    exit(0)
+}
 if cmd == "drivers" {
     let g6 = G6ADRDriversStatus.read()
     if args.dropFirst().first == "--report" {
         print(g6.diagnosticReport())
         exit(0)
     }
-    if g6.isG6ADR {
-        print("ThinkBook 16p 2025 (G6 ADR · 21U0)")
+    print("Model             \(ThinkBookModel.current.title)")
+    if g6.isG6ADR || ThinkBookModel.current == .g6ADR {
         print("  Graphics mode: \(g6.gpuModeDescription)")
         if let oc = g6.opencoreVersion { print("  OpenCore: \(oc)") }
         printChecks("Graphics", g6.graphicsChecks)
@@ -197,6 +243,7 @@ do {
     case "status":
         let s = tb.readState()
         print("Machine           \(machine.model)")
+        print("Model             \(ThinkBookModel.current.title)")
         if let fw = machine.firmware { print("OpenCore          \(fw)") }
         print("Conservation      \(show(s.conservationMode))")
         print("Rapid charge      \(show(s.rapidCharge))")
@@ -225,10 +272,19 @@ do {
         try tb.setPerformanceMode(mode)
     case "keys":
         func listen(_ kind: KextEventListener.Kind, _ label: String) -> KextEventListener? {
-            KextEventListener(kind) { code in print(label + String(format: " 0x%02X", code)); fflush(stdout) }
+            KextEventListener(kind) { code in
+                if kind == .vpc {
+                    print("VPC event: " + FnQKey.describe(code) + (FnQKey.isFnQ(code) ? "  -> Fn+Q" : ""))
+                } else {
+                    print(label + String(format: " 0x%02X", code))
+                }
+                fflush(stdout)
+            }
         }
-        let listeners = [listen(.specialKey, "special key"), listen(.vpc, "VPC event (WEID)"),
+        let listeners = [listen(.specialKey, "special key"), listen(.vpc, "VPC event"),
                          listen(.gameZone, "GameZone event")].compactMap { $0 }
+        if let b = FnQKey.vpcBit { print("Fn+Q VPC bit: \(b)") }
+        print("VPC bits need ThinkBookVPC 1.5.0+. If Fn+Q shows bits but no '-> Fn+Q', run: tbctl fnq-bit <bit>")
         guard !listeners.isEmpty else { fail("The ThinkBookVPC kext's event drivers are not loaded.") }
         if listeners.count < 3 { print("(VPC/GameZone events need ThinkBookVPC 1.3.0 or newer)") }
         print("Press keys… (Ctrl-C to stop)"); fflush(stdout)

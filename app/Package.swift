@@ -11,7 +11,7 @@ let package = Package(
     targets: [
         .target(
             name: "ThinkBookKit",
-            linkerSettings: [.linkedFramework("IOKit")]
+            linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("ColorSync"), .linkedFramework("CoreGraphics")]
         ),
         .target(name: "CSpeakerDSP"),
         .target(
@@ -21,5 +21,6 @@ let package = Package(
         ),
         .executableTarget(name: "ThinkBookToolbox", dependencies: ["ThinkBookKit", "ThinkBookAudio"]),
         .executableTarget(name: "tbctl", dependencies: ["ThinkBookKit"]),
+        .testTarget(name: "ThinkBookKitTests", dependencies: ["ThinkBookKit"], path: "Tests/ThinkBookKitTests"),
     ]
 )

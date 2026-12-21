@@ -1,16 +1,18 @@
 import SwiftUI
 import AppKit
 
-// The menu bar panel's look, after QuotaView's island panel (design reference only, no code):
+// The menu bar panel's look, after QuotaView's Liquid Glass design:
 //   - Shell: the system panel's own Liquid Glass under a progressive tint: solid near the top,
 //     then easing (quintic smoothstep) to a light veil, so the lower part turns into clear glass
 //     with the wallpaper glowing through. Black tint in dark mode, white in light mode.
-//   - Cards: translucent fill of the "ink" colour (white on dark, black on light), 16 pt
-//     continuous corners, hairline edge.
-//   - Options: outlined tiles with a round selection mark; the selected one brighter.
-//   - Footer: round icon buttons with a faint fill.
+//   - Cards: translucent wash backed by real `.clear` Liquid Glass (`glassEffect`), 16 pt
+//     continuous corners, with native specular edge refraction.
+//   - Options: interactive `.clear` Liquid Glass tiles (`glassEffect(.clear.tint(...).interactive())`),
+//     the selected one lifted with a brighter glass tint.
+//   - Buttons (footer Drivers, Settings, Quit/Exit, and in-card pills): interactive `.clear`
+//     Liquid Glass capsules and circles, matching QuotaView's utility chrome.
 // Appearance: Dark, Light or Auto (follows macOS), set in Settings → General.
-// Reduce Transparency, and macOS before 26, get a solid shell instead of glass.
+// Reduce Transparency, and macOS before 26, fall back to translucent/solid fills.
 
 let panelCornerRadius: CGFloat = 24
 
@@ -57,8 +59,52 @@ struct PanelInk {
     func callAsFunction(_ opacity: Double) -> Color { color.opacity(opacity) }
 }
 
-/// The panel's background: a progressive tint over the system panel glass (or a solid fill),
-/// with the window's appearance matched so the glass is the right variant.
+/// The panel's outer Liquid Glass shell, hosted in its own sibling NSHostingView behind the
+/// content (matching QuotaView's `IslandLiquidGlassShell`): real `.clear` Liquid Glass for the
+/// entire rounded panel, with a progressive smoothstep gradient clipped to the same shape so the
+/// header is crisp and the lower half stays crystal-clear glass over the wallpaper.
+struct PanelShellBackdrop: View {
+    let cornerRadius: CGFloat
+    @AppStorage(PanelAppearance.key) private var appearanceRaw = PanelAppearance.auto.rawValue
+    private var appearance: PanelAppearance { PanelAppearance(rawValue: appearanceRaw) ?? .auto }
+
+    var body: some View {
+        PanelShellBackdropBody(cornerRadius: cornerRadius, appearance: appearance)
+            .panelAppearance(appearance)
+    }
+}
+
+private struct PanelShellBackdropBody: View {
+    let cornerRadius: CGFloat
+    let appearance: PanelAppearance
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        Group {
+            if #available(macOS 26.0, *), !reduceTransparency {
+                // `.regular` Liquid Glass keeps the large panel crisp and smooth without
+                // smearing wallpaper lines behind cards/text, while preserving the native
+                // Liquid Glass rim and refraction.
+                Color.clear
+                    .glassEffect(.regular, in: shape)
+                    .overlay {
+                        shape.fill(PanelGlassBackground.gradient(scheme))
+                            .allowsHitTesting(false)
+                    }
+            } else {
+                shape.fill(scheme == .dark ? Color(white: 0.08).opacity(0.96) : Color(white: 0.96).opacity(0.96))
+                    .overlay(shape.strokeBorder(PanelInk(scheme: scheme)(0.14), lineWidth: 0.5))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+        .background(WindowAppearance(appearance: appearance.nsAppearance))
+    }
+}
+
+/// Progressive tint gradient helper (also used for `--snapshot-menu`).
 struct PanelGlassBackground: View {
     let cornerRadius: CGFloat
     let appearance: PanelAppearance
@@ -78,13 +124,14 @@ struct PanelGlassBackground: View {
         .background(WindowAppearance(appearance: appearance.nsAppearance))
     }
 
-    /// Solid tint over the top third, then a smooth fade to a light veil by 85% of the height;
-    /// the bottom stays clear glass with just that veil.
+    /// Progressive tint over the `.regular` Liquid Glass shell: deeper near the header, fading
+    /// smoothly to luminous glass at the bottom (lighter veil in light mode so top cards never
+    /// wash out to flat white).
     static func gradient(_ scheme: ColorScheme) -> LinearGradient {
         let dark = scheme == .dark
         let tint: Color = dark ? .black : .white
-        let top = dark ? 0.86 : 0.80, bottom = dark ? 0.16 : 0.28
-        let start = 0.30, end = 0.85, steps = 24
+        let top = dark ? 0.62 : 0.14, bottom = dark ? 0.12 : 0.0
+        let start = dark ? 0.18 : 0.06, end = dark ? 0.80 : 0.55, steps = 24
         var stops: [Gradient.Stop] = [.init(color: tint.opacity(top), location: 0)]
         for i in 0...steps {
             let t = Double(i) / Double(steps)
@@ -110,19 +157,115 @@ private struct WindowAppearance: NSViewRepresentable {
     }
 }
 
-/// A charcoal translucent card.
+/// A Liquid Glass card: translucent wash backed by real `.clear` Liquid Glass on macOS 26
+/// (in a separate background leaf so interactive glass tiles inside the card render independently,
+/// matching QuotaView's `IslandCardSurface`). Falls back to a translucent fill before macOS 26
+/// or with Reduce Transparency.
 struct PanelCard<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let ink = PanelInk(scheme: scheme)
+        let dark = scheme == .dark
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let useGlass: Bool = {
+            if #available(macOS 26.0, *), !reduceTransparency { return true }
+            return false
+        }()
         VStack(alignment: .leading, spacing: 10) { content }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(shape.fill(scheme == .dark ? ink(0.075) : Color.white.opacity(0.55)))
-            .overlay(shape.strokeBorder(ink(0.08), lineWidth: 0.5))
+            .background {
+                if #available(macOS 26.0, *), !reduceTransparency {
+                    shape.fill(dark ? Color(white: 0.06, opacity: 0.48) : Color.black.opacity(0.05))
+                        .glassEffect(.clear, in: shape)
+                        .allowsHitTesting(false)
+                } else {
+                    shape.fill(dark ? ink(0.075) : Color.white.opacity(0.55))
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay {
+                if !useGlass || contrast == .increased {
+                    shape.strokeBorder(ink(contrast == .increased ? 0.28 : 0.08), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+/// Wraps neighboring Liquid Glass controls in `GlassEffectContainer` on macOS 26+ so their
+/// optical lensing and specular rims composite cleanly.
+struct PanelGlassGroup<Content: View>: View {
+    var spacing: CGFloat = 8
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) { content }
+        } else {
+            content
+        }
+    }
+}
+
+/// Shared interactive `.clear` Liquid Glass surface for tiles and buttons, after QuotaView's
+/// `IslandGlassSurface` / `IslandUtilityButtonStyle`.
+private struct PanelControlGlass<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let tint: Color
+    let fallbackFill: Color
+    let fallbackBorder: Color
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *), !reduceTransparency {
+            content
+                .glassEffect(.clear.tint(tint).interactive(), in: shape)
+                .overlay {
+                    if contrast == .increased {
+                        shape.strokeBorder(fallbackBorder, lineWidth: 0.75)
+                            .allowsHitTesting(false)
+                    }
+                }
+        } else {
+            content
+                .background(shape.fill(fallbackFill))
+                .overlay(shape.strokeBorder(fallbackBorder, lineWidth: 0.5).allowsHitTesting(false))
+        }
+    }
+}
+
+/// Accent-tinted Liquid Glass pill (used for the header Update button).
+struct PanelAccentPillStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = Capsule()
+        let tint = Color.accentColor.opacity(configuration.isPressed ? 0.95 : 0.80)
+        configuration.label
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .foregroundStyle(.white)
+            .modifier(AccentGlass(shape: shape, tint: tint, plain: reduceTransparency))
+            .contentShape(shape)
+    }
+
+    private struct AccentGlass: ViewModifier {
+        let shape: Capsule
+        let tint: Color
+        let plain: Bool
+        func body(content: Content) -> some View {
+            if #available(macOS 26.0, *), !plain {
+                content.glassEffect(.regular.tint(tint).interactive(), in: shape)
+            } else {
+                content.background(shape.fill(tint))
+            }
+        }
     }
 }
 
@@ -161,8 +304,11 @@ extension PanelRow where Trailing == EmptyView {
     }
 }
 
-/// QuotaView-style option tile: faint fill and edge with an empty round mark; selected is
-/// brighter with a white edge and a filled check mark. Same size either way.
+/// QuotaView-style option tile on real `.clear` Liquid Glass (macOS 26): each tile is its own
+/// interactive glass shape, so it refracts what is behind it (the card, the panel's tint near
+/// the top, the wallpaper lower down) with the native specular rim and press lensing. Selected
+/// is lifted with a brighter glass tint and a subtle edge highlight. Same size either way.
+/// Before macOS 26 and with Reduce Transparency: plain translucent fills.
 struct OptionButtonStyle: ButtonStyle {
     let selected: Bool
     @State private var hovered = false
@@ -172,74 +318,113 @@ struct OptionButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let ink = PanelInk(scheme: scheme)
         let dark = scheme == .dark
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let fill: Color = dark
-            ? ink(selected ? 0.20 : (configuration.isPressed ? 0.14 : hovered ? 0.10 : 0.05))
-            : (selected ? Color.white.opacity(0.95) : ink(configuration.isPressed ? 0.10 : hovered ? 0.07 : 0.04))
+        let pressed = configuration.isPressed
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let tint: Color = dark
+            ? (selected ? .white.opacity(pressed ? 0.30 : hovered ? 0.26 : 0.22)
+                        : .white.opacity(pressed ? 0.14 : hovered ? 0.10 : 0.05))
+            : (selected ? .white.opacity(pressed ? 0.82 : hovered ? 0.76 : 0.68)
+                        : .white.opacity(pressed ? 0.44 : hovered ? 0.34 : 0.22))
+        let fallbackFill: Color = selected
+            ? ink(dark ? 0.20 : 0.10)
+            : ink(pressed ? 0.14 : hovered ? 0.08 : 0.04)
         configuration.label
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
-            .foregroundStyle(ink(selected ? 1 : 0.85))
-            .background(shape.fill(fill))
-            .overlay(shape.strokeBorder(ink(selected ? (dark ? 0.55 : 0.35) : 0.12), lineWidth: selected ? 1 : 0.5))
-            .shadow(color: .black.opacity(!dark && selected ? 0.08 : 0), radius: 3, y: 1)
-            .overlay(alignment: .topTrailing) {
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(ink(selected ? 0.95 : 0.35))
-                    .padding(6)
-                    .accessibilityHidden(true)
+            .foregroundStyle(ink(selected ? 1 : 0.84))
+            .modifier(PanelControlGlass(shape: shape, tint: tint,
+                                        fallbackFill: fallbackFill,
+                                        fallbackBorder: ink(selected ? (dark ? 0.45 : 0.30) : 0.14)))
+            .overlay {
+                if dark {
+                    shape.strokeBorder(ink(selected ? 0.32 : 0.10), lineWidth: selected ? 0.75 : 0.5)
+                        .allowsHitTesting(false)
+                }
             }
+            .shadow(color: .black.opacity(!dark && selected ? 0.10 : 0), radius: 4, y: 1.5)
             .contentShape(shape)
             .opacity(isEnabled ? 1 : 0.4)
             .onHover { hovered = $0 }
     }
 }
 
-/// Round icon button with a faint white fill (footer tools).
+/// Round Liquid Glass icon button (footer Settings and Quit/Exit buttons), after QuotaView's
+/// `IslandUtilityButtonStyle`.
 struct PanelCircleButtonStyle: ButtonStyle {
     @State private var hovered = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         let ink = PanelInk(scheme: scheme)
+        let dark = scheme == .dark
+        let pressed = configuration.isPressed
+        let tint: Color = dark
+            ? .white.opacity(pressed ? 0.16 : hovered ? 0.10 : 0.04)
+            : .white.opacity(pressed ? 0.42 : hovered ? 0.32 : 0.22)
         configuration.label
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(ink(0.86))
+            .foregroundStyle(ink(0.90))
             .frame(width: 28, height: 28)
-            .background(Circle().fill(ink(configuration.isPressed ? 0.20 : hovered ? 0.14 : 0.08)))
-            .overlay(Circle().strokeBorder(ink(0.10), lineWidth: 0.5))
+            .modifier(PanelControlGlass(shape: Circle(), tint: tint,
+                                        fallbackFill: ink(pressed ? 0.20 : hovered ? 0.14 : 0.08),
+                                        fallbackBorder: ink(0.14)))
             .contentShape(Circle())
+            .opacity(isEnabled ? 1 : 0.4)
             .onHover { hovered = $0 }
     }
 }
 
-/// Small pill button for in-card actions (Ask Again, Open Settings).
+/// Small Liquid Glass pill button for in-card actions (Ask Again, Open Settings).
 struct PanelPillButtonStyle: ButtonStyle {
+    @State private var hovered = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         let ink = PanelInk(scheme: scheme)
+        let dark = scheme == .dark
+        let pressed = configuration.isPressed
+        let tint: Color = dark
+            ? .white.opacity(pressed ? 0.18 : hovered ? 0.12 : 0.06)
+            : .white.opacity(pressed ? 0.44 : hovered ? 0.34 : 0.24)
         configuration.label
             .font(.caption.weight(.medium))
+            .foregroundStyle(ink(0.90))
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(Capsule().fill(ink(configuration.isPressed ? 0.20 : 0.10)))
-            .overlay(Capsule().strokeBorder(ink(0.12), lineWidth: 0.5))
+            .modifier(PanelControlGlass(shape: Capsule(), tint: tint,
+                                        fallbackFill: ink(pressed ? 0.20 : hovered ? 0.14 : 0.10),
+                                        fallbackBorder: ink(0.14)))
+            .contentShape(Capsule())
+            .opacity(isEnabled ? 1 : 0.4)
+            .onHover { hovered = $0 }
     }
 }
 
-/// A 28 pt capsule with an icon and a label, matching the round footer buttons.
+/// A 28 pt Liquid Glass capsule with an icon and a label (footer Drivers button), matching the
+/// round footer buttons.
 struct PanelCapsuleButtonStyle: ButtonStyle {
     @State private var hovered = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         let ink = PanelInk(scheme: scheme)
+        let dark = scheme == .dark
+        let pressed = configuration.isPressed
+        let tint: Color = dark
+            ? .white.opacity(pressed ? 0.16 : hovered ? 0.10 : 0.04)
+            : .white.opacity(pressed ? 0.42 : hovered ? 0.32 : 0.22)
         configuration.label
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(ink(0.86))
+            .foregroundStyle(ink(0.90))
             .padding(.horizontal, 12)
             .frame(height: 28)
-            .background(Capsule().fill(ink(configuration.isPressed ? 0.20 : hovered ? 0.14 : 0.08)))
-            .overlay(Capsule().strokeBorder(ink(0.10), lineWidth: 0.5))
+            .modifier(PanelControlGlass(shape: Capsule(), tint: tint,
+                                        fallbackFill: ink(pressed ? 0.20 : hovered ? 0.14 : 0.08),
+                                        fallbackBorder: ink(0.14)))
             .contentShape(Capsule())
+            .opacity(isEnabled ? 1 : 0.4)
             .onHover { hovered = $0 }
     }
 }

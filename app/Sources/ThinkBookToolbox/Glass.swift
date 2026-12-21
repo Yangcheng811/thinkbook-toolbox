@@ -44,18 +44,18 @@ struct ModeButtonRow<Item: Identifiable & Hashable>: View {
 
     var body: some View {
         HStack(spacing: 6) {
-                ForEach(items) { item in
-                    Button { action(item) } label: {
-                        VStack(spacing: 4) {
-                            ModeIcon(name: symbol(item), trigger: bounces[item] ?? 0, animate: !reduceMotion)
-                            Text(title(item)).font(.caption2).lineLimit(1).minimumScaleFactor(0.6)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: minHeight)
+            ForEach(items) { item in
+                Button { action(item) } label: {
+                    VStack(spacing: 4) {
+                        ModeIcon(name: symbol(item), trigger: bounces[item] ?? 0, animate: !reduceMotion)
+                        Text(title(item)).font(.caption2).lineLimit(1).minimumScaleFactor(0.6)
+                            .multilineTextAlignment(.center)
                     }
-                    .modeButtonStyle(selected: item == selected)
-                    .accessibilityAddTraits(item == selected ? .isSelected : [])
+                    .frame(maxWidth: .infinity, minHeight: minHeight)
                 }
+                .modeButtonStyle(selected: item == selected)
+                .accessibilityAddTraits(item == selected ? .isSelected : [])
+            }
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: selected)
         .onChange(of: selected) { new in

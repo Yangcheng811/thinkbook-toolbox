@@ -13,7 +13,7 @@ LDFLAGS := -arch x86_64 -mmacosx-version-min=12.0 -isysroot $(SDK) -nostdlib \
 
 all: $(BIN)
 
-build/%.o: %.cpp ThinkBookVPC.hpp
+build/%.o: %.cpp ThinkBookVPC.hpp ThinkBookVPCPolicy.hpp
 	@mkdir -p build
 	xcrun clang++ $(CXXFLAGS) -c $< -o $@
 

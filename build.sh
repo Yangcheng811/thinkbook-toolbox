@@ -26,6 +26,7 @@ if ! xcrun actool "$PWD/assets/AppIcon.icon" --compile "$RES" --platform macosx 
     sips -z $sz $sz assets/AppIcon-1024.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
     sips -z $((sz*2)) $((sz*2)) assets/AppIcon-1024.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
   done
+  # macOS 26's iconutil rejects 16-bit PNGs; write the .icns by hand then (PNG chunks).
   if ! iconutil -c icns "$ICONSET" -o "$RES/AppIcon.icns" 2>/dev/null; then
     python3 - "$ICONSET" "$RES/AppIcon.icns" <<'PY'
 import os, struct, sys
@@ -47,6 +48,43 @@ PY
   rm -rf "$(dirname "$ICONSET")"
 fi
 cp "$BIN/ThinkBookToolbox" "$APP/Contents/MacOS/"
+
+# App Intents (Shortcuts actions in the app, Control Center controls in the widget). Xcode runs
+# appintentsmetadataprocessor to write Metadata.appintents into the bundle; without it Shortcuts
+# and Control Center can't see the intents. We do the same by hand: compile the module once more
+# with -emit-const-values-path (the compiler's record of the intents' static values), then run
+# the processor. Skipped with a note if this Xcode lacks the tool (e.g. an old CI runner).
+SDK=$(xcrun --show-sdk-path --sdk macosx)
+TOOLCHAIN=$(dirname "$(dirname "$(dirname "$(xcrun -f swiftc)")")")
+XCODE_BUILD=$( (xcodebuild -version 2>/dev/null || true) | awk '/Build version/ {print $3}' )
+INTENTS_TMP=$(mktemp -d)
+echo '["AppIntent","SetValueIntent","EntityQuery","AppEntity","TransientEntity","AppEnum","AppShortcutProviding","AppShortcutsProvider","AnyResolverProviding","AppIntentsPackage","DynamicOptionsProvider","_IntentValueRepresentable","_AssistantIntentsProvider","IntentValueQuery","Resolver"]' > "$INTENTS_TMP/protocols.json"
+# intents_metadata <name> <deployment-target> <output dir> <extra swiftc args...> -- <sources...>
+intents_metadata() {
+  local name=$1 dt=$2 out=$3; shift 3
+  local args=() srcs=()
+  while [ "$1" != "--" ]; do args+=("$1"); shift; done; shift
+  for f in "$@"; do srcs+=("$PWD/$f"); done
+  if ! xcrun -f appintentsmetadataprocessor >/dev/null 2>&1; then
+    echo "    (no appintentsmetadataprocessor: $name intents left out)"; return 0
+  fi
+  local w="$INTENTS_TMP/$name"; mkdir -p "$w"
+  xcrun swiftc -c -wmo -Onone -parse-as-library -module-name "$name" -target "x86_64-apple-macos$dt" -sdk "$SDK" \
+    "${args[@]}" -emit-const-values-path "$w/$name.swiftconstvalues" \
+    -Xfrontend -const-gather-protocols-file -Xfrontend "$INTENTS_TMP/protocols.json" \
+    "${srcs[@]}" -o "$w/$name.o"
+  printf '%s\n' "${srcs[@]}" > "$w/sources.txt"
+  echo "$w/$name.swiftconstvalues" > "$w/constvals.txt"
+  xcrun appintentsmetadataprocessor --output "$out" --toolchain-dir "$TOOLCHAIN" --module-name "$name" \
+    --sdk-root "$SDK" --xcode-version "${XCODE_BUILD:-17F113}" --platform-family macOS --deployment-target "$dt" \
+    --target-triple "x86_64-apple-macos$dt" --source-file-list "$w/sources.txt" --swift-const-vals-list "$w/constvals.txt" \
+    --binary-file "$w/$name.o" --force --compile-time-extraction --deployment-aware-processing \
+    --no-app-shortcuts-localization >/dev/null 2>&1
+  [ -d "$out/Metadata.appintents" ] || { echo "error: no App Intents metadata for $name" >&2; exit 1; }
+}
+echo "==> App Intents metadata (Shortcuts actions)"
+intents_metadata ThinkBookToolbox 13.0 "$RES" -I "$BIN/Modules" -Xcc -fmodule-map-file="$PWD/$BIN/CSpeakerDSP.build/module.modulemap" \
+  -Xcc -I -Xcc "$PWD/app/Sources/CSpeakerDSP/include" -- app/Sources/ThinkBookToolbox/*.swift
 # Localisations (en, zh-Hans): Localizable.strings + InfoPlist.strings
 cp -R app/Resources/*.lproj "$RES/"
 cp "$BIN/tbctl" dist/
@@ -63,8 +101,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 	<key>CFBundleIdentifier</key><string>local.thinkbook.Toolbox</string>
 	<key>CFBundleName</key><string>ThinkBook Toolbox</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>3.1.0</string>
-	<key>CFBundleVersion</key><string>21</string>
+	<key>CFBundleShortVersionString</key><string>3.1.1</string>
+	<key>CFBundleVersion</key><string>24</string>
 	<key>NSAudioCaptureUsageDescription</key><string>Speaker tuning passes system audio through the ThinkBook speaker EQ before it reaches the built-in speakers. Nothing is recorded or saved.</string>
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>LSUIElement</key><true/>
@@ -81,9 +119,12 @@ APPEX="$APP/Contents/PlugIns/ThinkBookWidget.appex"
 mkdir -p "$APPEX/Contents/MacOS" "$APPEX/Contents/Resources"
 xcrun swiftc -O -parse-as-library -application-extension -module-name ThinkBookWidget \
   -target x86_64-apple-macos14.0 -sdk "$(xcrun --show-sdk-path --sdk macosx)" \
-  app/Widget/ThinkBookWidget.swift app/Sources/ThinkBookKit/WidgetSnapshot.swift \
+  app/Widget/ThinkBookWidget.swift app/Widget/Controls.swift app/Sources/ThinkBookKit/WidgetSnapshot.swift \
   -Xlinker -e -Xlinker _NSExtensionMain \
   -o "$APPEX/Contents/MacOS/ThinkBookWidget"
+echo "==> App Intents metadata (Control Center controls)"
+intents_metadata ThinkBookWidget 14.0 "$APPEX/Contents/Resources" -application-extension -- \
+  app/Widget/ThinkBookWidget.swift app/Widget/Controls.swift app/Sources/ThinkBookKit/WidgetSnapshot.swift
 cp -R app/Resources/*.lproj "$APPEX/Contents/Resources/"
 cat > "$APPEX/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

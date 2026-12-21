@@ -14,6 +14,8 @@ public struct BatteryInfo: Sendable, Equatable {
     public var temperatureC: Double?
     public var voltageMV: Int?
     public var amperageMA: Int?
+    public var manufacturer: String?
+    public var deviceName: String?      // battery pack model, e.g. L22M4PC0
 
     public var healthPercent: Int? {
         guard let d = designCapacity, let m = maxCapacity, d > 0 else { return nil }
@@ -45,6 +47,12 @@ public struct BatteryInfo: Sendable, Equatable {
         b.voltageMV = int("Voltage")
         // Amperage is a signed value that IOKit often stores as an unsigned 64-bit number.
         if let a = p["Amperage"] as? NSNumber { b.amperageMA = Int(Int32(truncatingIfNeeded: a.int64Value)) }
+        func text(_ k: String) -> String? {
+            let v = (p[k] as? String)?.trimmingCharacters(in: .whitespaces)
+            return v?.isEmpty == false ? v : nil
+        }
+        b.manufacturer = text("Manufacturer")
+        b.deviceName = text("DeviceName")
         return b
     }
 }

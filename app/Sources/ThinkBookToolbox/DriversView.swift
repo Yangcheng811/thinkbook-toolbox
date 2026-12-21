@@ -27,6 +27,7 @@ final class DriversModel: ObservableObject {
     @Published var g6 = G6ADRDriversStatus.read()
     @Published var speakers = SpeakerStatus.read()
     @Published var mic = MicStatus.read()
+    let machine = ThinkBookModel.current
     @Published var efis: [EFIPartition] = []
     @Published var selectedEFI: String?
     @Published var simpleHDA: URL?

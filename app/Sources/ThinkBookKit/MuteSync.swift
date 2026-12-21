@@ -136,6 +136,8 @@ public final class KextEventListener {
 
         var serviceClass: String { self == .vpc ? "local_thinkbook_VPC" : "local_thinkbook_WMIU" }
         /// The property that tells the two WMIU instances (special keys / GameZone) apart.
+        /// Not used for .vpc: there is one VPC service, and the kext only creates "VPCEvents" on
+        /// the first event, so requiring it would miss Fn+Q whenever the app starts first.
         var counterProperty: String {
             switch self {
             case .specialKey: return "SpecialKeyEvents"
@@ -186,6 +188,7 @@ public final class KextEventListener {
         while true {
             let s = IOIteratorNext(it)
             if s == 0 { return nil }
+            if kind == .vpc { return s }
             if let v = IORegistryEntryCreateCFProperty(s, kind.counterProperty as CFString, kCFAllocatorDefault, 0) {
                 _ = v.takeRetainedValue()
                 return s

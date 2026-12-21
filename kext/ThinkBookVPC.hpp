@@ -11,17 +11,8 @@
 #include <IOKit/acpi/IOACPITypes.h>
 #include <sys/kauth.h>
 
-// Must match ThinkBookKit/VPC.swift
-enum TBVPCMethod : uint32_t {
-    kTBMethodGBMD = 0,   // get battery mode            (no arg)
-    kTBMethodSBMC = 1,   // set battery mode            (arg)
-    kTBMethodHALS = 2,   // get hotkey/always-on state  (no arg)
-    kTBMethodSALS = 3,   // set hotkey/always-on state  (arg)
-    kTBMethodDYTC = 4,   // dynamic thermal control     (arg)
-    kTBMethodKBLC = 5,   // keyboard backlight control  (arg)
-    kTBMethodWMSK = 6,   // WMIU.WMSK(0, 2, arg): mute LEDs (1/2 mic on/off, 4/5 speaker on/off)
-    kTBMethodCount
-};
+#include "ThinkBookVPCPolicy.hpp"
+
 
 enum TBVPCSelector : uint32_t {
     kTBSelectorEvaluate = 0,   // in: method, arg   out: result
@@ -39,6 +30,13 @@ enum TBVPCSelector : uint32_t {
 #define kTBECSize 0x100
 #define kTBECCheckField "B1DC"
 #define kTBECCheckOffset 0xCA
+// ThinkBook 16p G6 ADR (AMD): no EC RAM at that address, so the driver reads these EC0 fields
+// through ACPI instead (CPU/GPU temperature in °C, fan speeds in rpm/100) and places them at the
+// G4 offsets (0xB0, 0xB4, 0x06, 0xFE). Only these exact names are ever evaluated.
+#define kTBECFieldCPU "CPUT"
+#define kTBECFieldGPU "GPUT"
+#define kTBECFieldFan1 "FANS"
+#define kTBECFieldFan2 "FA2S"
 
 class local_thinkbook_VPC : public IOService {
     OSDeclareDefaultStructors(local_thinkbook_VPC)
@@ -60,19 +58,18 @@ private:
     IOLock *lock = nullptr;
     IOACPIPlatformDevice *findWMIU();
     IOACPIPlatformDevice *findEC();
-    IOACPIPlatformDevice *ec = nullptr;      // \_SB.PC00.LPCB.EC0, for WEID (found lazily)
+    IOACPIPlatformDevice *ec = nullptr;      // EC0 (G4: \_SB.PC00.LPCB, G6: \_SB.PCI0.LPC0), found lazily
     uint32_t vpcEventCount = 0;
     void publishState();
+    bool readVPCData(uint32_t cmd, uint32_t *out);   // VPC mailbox, event registers only
 
-    // EC RAM (mapped lazily, read-only, uncached) or ACPI EC0 named-field fallback
+    // EC RAM (mapped lazily, read-only, uncached)
     IOMemoryDescriptor *ecDesc = nullptr;
     IOMemoryMap *ecMap = nullptr;
-    int ecState = 0;   // 0 untested, 1 MMIO verified, 2 ACPI EC0 fields, -1 refused
-    const char *ecCpuField = nullptr;
-    const char *ecGpuField = nullptr;
-    const char *ecFan1Field = nullptr;
-    const char *ecFan2Field = nullptr;
+    int ecState = 0;   // 0 untested, 1 EC RAM mapped (G4), 2 ACPI fields (G6 ADR), -1 none
+    bool ecHasField[4] = {false, false, false, false};   // CPUT, GPUT, FANS, FA2S
     IOReturn mapEC();
+    IOReturn mapECMemory(IOACPIPlatformDevice *dev);
     void copyEC(uint8_t *out, uint32_t size);
 };
 
@@ -80,7 +77,12 @@ private:
 // special-key event (WMIU Notify 0xD0). The argument is the key code from _WED(0xD0).
 #define kTBMessageSpecialKey iokit_vendor_specific_msg(0x54)
 // VPC0 notification; argument = EC0.WEID (e.g. 0xF4 from EC query _Q44, 0xF5/0xF6 brightness).
+// When WEID is 0 (G6 ADR: _Q44 can't set it), kext 1.5.0+ sends the EC's VPC event bits
+// (VPC2 << 8 | VPC1) in the upper 16 bits instead, with the lower 16 bits 0.
 #define kTBMessageVPCEvent iokit_vendor_specific_msg(0x55)
+// IdeaPad VPC mailbox commands (read) for the event registers.
+#define kTBVPCCmdReadVPC1 0x10
+#define kTBVPCCmdReadVPC2 0x1A
 // GameZone WMI (\_SB.GZFD, _UID "GMZN") notification; argument = the notify code. Recorded only:
 // the driver never calls GZFD._WED, which can change power settings by itself.
 #define kTBMessageGameZoneEvent iokit_vendor_specific_msg(0x56)

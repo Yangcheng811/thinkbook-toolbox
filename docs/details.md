@@ -65,7 +65,9 @@ On this laptop F1 sends the normal PS/2 mute key, but F4 (mic mute) sends `e057`
 VoodooPS2 passes on as a key that doesn't exist. `acpi/SSDT-PS2K-MicMute.aml` adds a VoodooPS2
 `RMCF` remap `e057 → F20`; the app catches F20 and toggles the microphone mute. Copy it to
 `EFI/OC/ACPI/` and add it under `ACPI → Add`. (It is built by `acpi/make-ssdt-ps2k-micmute.py`,
-so no `iasl` is needed; it assumes the keyboard is `\_SB.PC00.LPCB.PS2K`.)
+so no `iasl` is needed; it assumes the keyboard is `\_SB.PC00.LPCB.PS2K`.) On the G6 ADR the
+keyboard is `\_SB.PCI0.LPC0.KBC0`, so it gets `acpi/SSDT-KBC0-MicMute.aml` instead (same remap,
+built by `acpi/make-ssdt-kbc0-micmute.py`; contributed by Yangcheng811).
 
 The keyboard controller toggles each key light by itself on every press, so the app sets both
 lights from macOS's real mute state through `WMIU.WMSK` (kext 1.1.0+) and re-sends them after
@@ -239,8 +241,8 @@ tbctl speakers-install <EFI> [SimpleHDA.kext]
 **Panel.** The menu bar panel keeps the controls used day to day (power mode, sound, keyboard);
 battery and the other set-once options are in Settings (⌘,). Its look follows Apple's Liquid Glass
 guidelines and takes ideas from [QuotaView](https://github.com/Duoasa/QuotaView)'s island panel
-(design reference only, no code): the system panel glass under a progressive tint (solid over the
-top third, then easing to a light veil, so the bottom is nearly clear glass), translucent cards,
+(design reference only, no code): the system panel glass under a progressive tint (solid behind the
+header, then easing to a light veil, so the bottom is nearly clear glass), translucent cards,
 outlined option tiles with a selection mark, and round footer buttons. Settings → General →
 *Panel appearance* picks Dark, Light or Auto. Glass is never stacked on glass: glass can't sample
 other glass, so a glass button on the glass panel would render flat.
@@ -259,3 +261,68 @@ a release) records VPC0 notifications with the WEID and GameZone WMI events (rec
 calls `GZFD._WED`, which can change power settings by itself), and the app cycles the power mode on
 WEID 0xF4. Releases ship kext 1.2.0 until 1.3.0 is tested; `tbctl keys` prints all event kinds.
 
+
+## Charger, power mode with the charger, Shortcuts and Control Center (2.1.0)
+
+- **Charger.** The firmware has no wattage: the AC device (ACPI0003) only has `_PSR`, and the EC
+  only classifies the adapter (EC 0xA3 `ADPI`, reported by GBMD bit 15 for 1 and bit 16 for 2).
+  The app shows the wattage when `IOPSCopyExternalPowerAdapterDetails` has one, and warns when
+  macOS is on AC but the battery reads below −2 W twice in a row (5 s apart).
+- **Power mode with the charger** (Settings → General). Each power source remembers the mode last
+  chosen on it (`performanceMode.ac` / `performanceMode.battery`; battery starts at Battery
+  Saving). A power-source notification (`IOPSNotificationCreateRunLoopSource`) switches to the
+  remembered mode and shows the popup. Manual changes from anywhere update the remembered mode.
+- **Shortcuts actions** (`Intents.swift`, in the app): Set/Get Power Mode, Set Fn Lock, Set Speaker
+  Tuning, Set Conservation Mode.
+- **Control Center controls** (`Widget/Controls.swift`, macOS 26): power mode (button: next mode),
+  Fn lock and speaker tuning (toggles). The widget extension is sandboxed and can't reach the
+  driver, so a control posts a Darwin notification (`local.thinkbook.Toolbox.command.*`, see
+  `ToolboxCommand`) and the running app does the work; values come from the widget snapshot.
+- **Build.** SwiftPM and plain swiftc don't produce `Metadata.appintents`, which Shortcuts and
+  Control Center need. build.sh compiles each module once more with `-emit-const-values-path`
+  and runs Xcode's `appintentsmetadataprocessor`, like Xcode does.
+
+## ThinkBook 16p G6 ADR support
+
+- **Model check** (`ThinkBookKit/Machine.swift`, tested in `app/Tests`): the HDA codec ID decides
+  when it is known (17AA:38AB = G4, 17AA:3E22 = G6, anything else = other). Without it, the CPU
+  vendor and the EC's ACPI path must agree (Intel + `PC00/LPCB` = G4, AMD + `PCI0/LPC0` = G6).
+  `tbctl status` prints the result.
+- **Sensors** (kext 1.4.0): the G4 maps EC RAM after the `B1DC` check, as before. If that fails,
+  the kext reads the EC0 fields `CPUT`, `GPUT`, `FANS` and `FA2S` through ACPI and places them at
+  the G4 offsets, so the app reads both the same way. Only these four exact names are evaluated:
+  an unknown name could be a method, and evaluating it would run firmware code. `ECSource` in
+  ioreg says which path is used (`mmio`, `acpi` or `none`).
+  Checked against the G6 ADR's DSDT: all four are 8-bit fields of
+  `Field (ERAX, ByteAcc, Lock, Preserve)` in `\_SB.PCI0.LPC0.EC0` (ERAX is SystemMemory at
+  `0xFEEC2400`, not the G4's `0xFE0B0400`, which is why the G4 map fails its `B1DC` check there).
+  FA2S sits at 0x03 on the G6 (0xFE on the G4); the kext copies it to 0xFE either way. Lenovo's
+  own `G2CT` method multiplies FANS/FA2S by 100, confirming the rpm/100 unit.
+- **Drivers page:** on the G6 a read-only status view (codec, audio kext, ThinkBookVPC, sensor
+  source, mic-mute SSDT note); the G4 installers are hidden.
+- Based on Yangcheng811's port (pandariayu/thinkbook-toolbox#1). Not taken from it: the app
+  updater switching to their repository, the EFI auto-updater and the `-v` toggle.
+
+## Sensor history charts
+
+The panel keeps the last 10 minutes of CPU/GPU temperature and fan readings in memory
+(`ThinkBookKit/SensorHistory.swift`, one reading per 5 s refresh; readings under 1 s apart replace
+the previous one). Clicking the Temperature or Fans row unfolds a Swift Charts line chart. Readings are
+whole degrees or 100 rpm steps every 5 s, which draws as stairs and zigzags, so the chart shows a
+Gaussian-smoothed line (σ = 10 s, `SensorHistory.smoothed`); the stored readings and the numbers
+in the rows are unchanged. CPU gets a faint fill underneath. The unfold is an `Animatable` height modifier, so the layout changes every
+animation frame and the panel window, which follows the content height in the same pass, grows
+with it; the content is pinned to the top so nothing jumps. Debug: `-demoHistory YES` starts with
+sample readings, `--snapshot-chart temperature|fans <file.png>` renders a chart on its own (the
+full-panel snapshot can't capture Liquid Glass).
+
+## Tests
+
+- `cd app && swift test`: model detection and sensor history.
+- `tests/kext-policy.cpp`: the kext's allowed arguments (`kext/ThinkBookVPCPolicy.hpp`), built and
+  run on the build machine.
+- `python3 tests/check-repo.py`: the widget may read exactly the file the app writes, and the VPC
+  method numbers match between kext and app.
+- `app/Tests/dsp_test.c`: the speaker DSP.
+
+CI runs all of them on `macos-26` before building.

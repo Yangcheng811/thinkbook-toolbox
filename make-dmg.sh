@@ -24,8 +24,7 @@ mkdir -p "$ROOT/OpenCore kext" "$ROOT/Command line"
 cp -R "$APP" "$ROOT/"
 ln -s /Applications "$ROOT/Applications"
 cp -R dist/ThinkBookVPC.kext "$ROOT/OpenCore kext/"
-cp acpi/SSDT-PS2K-MicMute.aml "$ROOT/OpenCore kext/"
-cp acpi/SSDT-KBC0-MicMute.aml "$ROOT/OpenCore kext/"
+cp acpi/SSDT-PS2K-MicMute.aml acpi/SSDT-KBC0-MicMute.aml "$ROOT/OpenCore kext/"
 cp dist/tbctl "$ROOT/Command line/"
 
 cat > "$ROOT/Command line/Install tbctl.command" <<'SH'
@@ -52,9 +51,10 @@ $BETA_NOTE
        Arch           x86_64
        Enabled        true
    - Optional, for the F4 mic-mute key: copy "OpenCore kext/SSDT-PS2K-MicMute.aml"
-     (Intel G4: \_SB.PC00.LPCB.PS2K) or "OpenCore kext/SSDT-KBC0-MicMute.aml"
-     (AMD G6 ADR: \_SB.PCI0.LPC0.KBC0) to EFI/OC/ACPI/ and add it under ACPI > Add.
-     It turns F4 into F20, which the app uses as mic mute.
+     (G4 IRH: \_SB.PC00.LPCB.PS2K) or "OpenCore kext/SSDT-KBC0-MicMute.aml"
+     (G6 ADR: \_SB.PCI0.LPC0.KBC0) to EFI/OC/ACPI/ and add it under ACPI > Add
+     (Enabled true). It turns F4 into F20, which the app uses as mic mute.
+     Use only the one for your model.
    - Tip: test on a USB EFI first. Reboot.
 
 2. APP

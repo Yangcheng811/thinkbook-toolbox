@@ -12,6 +12,7 @@ struct SettingsView: View {
         TabView {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
             KeyboardSettings().tabItem { Label("Keyboard", systemImage: "keyboard") }
+            DisplaySettings().tabItem { Label("Display", systemImage: "display") }
             PowerSettings().tabItem { Label("Battery", systemImage: "battery.75percent") }
         }
         .frame(width: 460)
@@ -19,7 +20,7 @@ struct SettingsView: View {
     }
 }
 
-private struct GeneralSettings: View {
+struct GeneralSettings: View {
     @EnvironmentObject var model: ToolboxModel
     @Environment(\.openWindow) private var openWindow
     @AppStorage(PanelAppearance.key) private var panelAppearance = PanelAppearance.auto.rawValue
@@ -29,6 +30,10 @@ private struct GeneralSettings: View {
             Section {
                 Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: model.setLaunchAtLogin))
                 Toggle("Re-apply power mode at launch", isOn: $model.reapplyPerformanceAtLaunch)
+                Toggle(isOn: $model.autoPowerMode) {
+                    Text("Switch power mode with the charger")
+                    Text("Unplugged: the mode last used on battery (Battery Saving at first). Plugged in: the mode last used on the charger.")
+                }
                 Picker("Panel appearance", selection: $panelAppearance) {
                     ForEach(PanelAppearance.allCases) { Text($0.title).tag($0.rawValue) }
                 }
@@ -104,7 +109,7 @@ private struct GeneralSettings: View {
     }
 }
 
-private struct KeyboardSettings: View {
+struct KeyboardSettings: View {
     @EnvironmentObject var model: ToolboxModel
 
     var body: some View {
@@ -129,7 +134,7 @@ private struct KeyboardSettings: View {
 
 /// Battery readouts and charging options (moved here from the menu bar panel; macOS already
 /// shows the charge in the menu bar).
-private struct PowerSettings: View {
+struct PowerSettings: View {
     @EnvironmentObject var model: ToolboxModel
 
     var body: some View {
@@ -142,13 +147,32 @@ private struct PowerSettings: View {
                             Text(String(format: "%.1f W", abs(w))).monospacedDigit()
                         }
                     }
+                    if let v = b.voltageMV, v > 0 {
+                        LabeledContent("Voltage and current") {
+                            Text(String(format: "%.2f V · %.2f A", Double(v) / 1000, Double(b.amperageMA ?? 0) / 1000))
+                                .monospacedDigit()
+                        }
+                    }
                     LabeledContent("Health") { Text(b.healthPercent.map { "\($0)%" } ?? "—").monospacedDigit() }
+                    if let max = b.maxCapacity, let design = b.designCapacity {
+                        LabeledContent("Capacity") { Text("\(max) / \(design) mAh").monospacedDigit() }
+                    }
                     LabeledContent("Cycles") { Text(b.cycleCount.map(String.init) ?? "—").monospacedDigit() }
                     LabeledContent("Temp") {
                         Text(b.temperatureC.map { String(format: "%.0f°C", $0) } ?? "—").monospacedDigit()
                     }
+                    if let name = [b.manufacturer, b.deviceName].compactMap({ $0 }).joined(separator: " ")
+                        .nilIfEmpty {
+                        LabeledContent("Battery") { Text(name) }
+                    }
                 } else {
                     Text("No AppleSmartBattery data (install SMCBatteryManager).").foregroundStyle(.secondary)
+                }
+                LabeledContent("Charger") { Text(model.chargerDescription).monospacedDigit() }
+                if let warning = model.chargerWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Section {
@@ -211,4 +235,35 @@ struct OpenSettingsButton: View {
         NSApp.windows.first { $0.className.contains("MenuBarExtra") }?.close()
         NSApp.activate(ignoringOtherApps: true)
     }
+}
+
+/// Fallback Settings window (used only if the Settings scene's menu item can't be found):
+/// the same panes behind native toolbar tabs.
+final class SettingsTabController: NSTabViewController {
+    init(model: ToolboxModel) {
+        super.init(nibName: nil, bundle: nil)
+        tabStyle = .toolbar
+        func pane<V: View>(_ view: V, _ title: String, _ symbol: String) -> NSTabViewItem {
+            let host = NSHostingController(rootView: view.frame(width: 460).environmentObject(model))
+            host.sizingOptions = [.preferredContentSize]
+            let item = NSTabViewItem(viewController: host)
+            item.label = L(title)
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            return item
+        }
+        addTabViewItem(pane(GeneralSettings(), "General", "gearshape"))
+        addTabViewItem(pane(KeyboardSettings(), "Keyboard", "keyboard"))
+        addTabViewItem(pane(PowerSettings(), "Battery", "battery.75percent"))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func tabView(_ tabView: NSTabView, didSelect item: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: item)
+        view.window?.title = item?.label ?? ""
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

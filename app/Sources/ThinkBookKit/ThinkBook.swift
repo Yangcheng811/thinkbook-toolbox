@@ -23,6 +23,11 @@ public enum PerformanceMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The charger as the Lenovo firmware classifies it (EC ADPI). It gives no wattage.
+public enum ChargerKind: Sendable, Equatable {
+    case none, normal, lowWattage
+}
+
 public enum KeyboardBacklight: UInt32, CaseIterable, Identifiable, Sendable {
     case off = 0, low = 1, high = 2, auto = 3
     public var id: UInt32 { rawValue }
@@ -45,6 +50,8 @@ public struct ToolboxState: Sendable, Equatable {
     public var keyboardBacklightLevels: [KeyboardBacklight] = []
     public var performanceMode: PerformanceMode?
     public var dytcVersion: Int?
+    /// What the firmware says about the charger (GBMD bits 15–16, EC ADPI); nil = no reading.
+    public var charger: ChargerKind?
     public var rawGBMD: UInt32?
     public var rawHALS: UInt32?
     public var rawDYTC: UInt32?
@@ -58,6 +65,9 @@ public final class ThinkBook {
     // GBMD bits
     static let bmRapidCharge: UInt32 = 1 << 2
     static let bmConservation: UInt32 = 1 << 5
+    // EC ADPI (adapter type), reported by GBMD: 1 = bit 15, 2 = bit 16
+    static let bmAdapterNormal: UInt32 = 1 << 15
+    static let bmAdapterLow: UInt32 = 1 << 16
     // HALS bits
     static let halsKbdSupport: UInt32 = 1 << 4
     static let halsKbdOn: UInt32 = 1 << 5
@@ -103,6 +113,8 @@ public final class ThinkBook {
             s.rawGBMD = gbmd
             s.conservationMode = gbmd & Self.bmConservation != 0
             s.rapidCharge = gbmd & Self.bmRapidCharge != 0
+            s.charger = gbmd & Self.bmAdapterLow != 0 ? .lowWattage
+                : gbmd & Self.bmAdapterNormal != 0 ? .normal : ChargerKind.none
         }
 
         if let hals = try? vpc.call(.HALS) {

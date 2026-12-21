@@ -9,9 +9,9 @@
 适用于 **ThinkBook 16p 2025 G6 ADR (`21U0`, AMD Ryzen 9 8945HX)** 与 **ThinkBook 16p G4 IRH (`21J8`)** 的 macOS 版 Lenovo Vantage 原生替代工具，常驻菜单栏，采用 macOS 液态玻璃原生界面。
 
 > [!NOTE]
-> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.0`）**：
-> - `ThinkBookVPC.kext` 在保留 G4 Intel MMIO 校验的前提下，新增只读 AMD `EC0` ACPI 命名字段读取（`CPUT`/`GPUT`/`FANS`/`FA2S`），并提供适用于 AMD `\_SB.PCI0.LPC0.KBC0` 的 `SSDT-KBC0-MicMute.aml`。
-> - 内置 **G6 ADR 专属驱动状态页**、**OpenCore EFI 在线/本地严格 SHA-256 自动更新器**、**全部历史版本独立更新日志窗口** 与 **OpenCore `-v` 啰嗦模式一键开关**（在 G4 IRH 上自动回退显示原版 G4 声卡/麦克风界面）。
+> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.1`）**：
+> - 已同步合并上游 `v2.1.0-beta.3` 全部新特性：**`ThinkBookVPC.kext 1.5.0`**（只读 ACPI `CPUT`/`GPUT`/`FANS`/`FA2S` + `VPCMailbox` 事件位图，**G6 ADR 开箱支持 `Fn + Q` 循环切换性能模式**）、**出厂 X-Rite 色彩校准自动导入**（`设置 → 显示` / `tbctl color`）、**10 分钟温度与风扇历史曲线**、**性能模式随充电器自动切换**、**充电器功率检测**，以及 **macOS 26 快捷指令与控制中心控制项**。
+> - 完整保留 **G6 ADR 专属驱动状态页**、**OpenCore EFI 在线/本地严格 SHA-256 自动更新器**、**全部历史版本独立更新日志窗口** 与 **OpenCore `-v` 啰嗦模式一键开关**（在 G4 IRH 上自动回退显示原版 G4 声卡/麦克风界面）。
 > - 本适配与定制功能由 **Gemini 反重力（Google Antigravity）** 协助完成，配套 EFI 仓库：[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)。
 
 > [!CAUTION]
@@ -225,6 +225,12 @@ tbctl efi-verify /path/to/EFI.zip [expected-sha256]
 
 # 查看或切换 OpenCore -v 啰嗦模式启动
 tbctl verbose [on|off]
+
+# 出厂 X-Rite 色彩校准（自动查找 Windows 分区 TPLCD_*_Default.icm）
+tbctl color [install [file.icm] | off]
+
+# 查看或设置 Fn+Q 事件位（G6 ADR 默认自动启用 bit 0）
+tbctl fnq-bit [0-15|off]
 ```
 
 ---

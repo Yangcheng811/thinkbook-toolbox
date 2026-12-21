@@ -212,6 +212,17 @@ struct WidgetView: View {
 #if !RENDER_TEST   // render-test harness builds the views without the entry point
 @main
 #endif
+struct ThinkBookWidgets: WidgetBundle {
+    var body: some Widget {
+        ThinkBookWidget()
+        if #available(macOS 26.0, *) {
+            PowerModeControl()
+            FnLockControl()
+            SpeakerTuningControl()
+        }
+    }
+}
+
 struct ThinkBookWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "ThinkBookStatus", provider: Provider()) { WidgetView(entry: $0) }

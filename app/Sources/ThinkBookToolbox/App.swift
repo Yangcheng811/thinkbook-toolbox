@@ -3,8 +3,12 @@ import ThinkBookKit
 import ThinkBookAudio
 
 /// `open -a ThinkBookToolbox --args --drivers` opens the Drivers window straight away.
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    var statusBarPanel: StatusBarPanelController?
     var driversWindow: NSWindow?
+    var settingsWindow: NSWindow?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
         // Debug: `--snapshot-drivers <file.png>` / `--snapshot-menu <file.png>` render the Drivers
@@ -14,10 +18,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             snapshot(DriversView(), size: NSSize(width: 640, height: 900), to: args[i + 1]); return
         }
         if let i = args.firstIndex(of: "--snapshot-settings"), i + 1 < args.count {
-            snapshot(SettingsView().environmentObject(ToolboxModel()), size: NSSize(width: 460, height: 420), to: args[i + 1]); return
+            snapshot(SettingsView().environmentObject(ToolboxModel.shared), size: NSSize(width: 460, height: 420), to: args[i + 1]); return
+        }
+        // `--snapshot-chart temperature|fans <file.png>`: the panel chart alone, with sample data.
+        if let i = args.firstIndex(of: "--snapshot-chart"), i + 2 < args.count {
+            ToolboxModel.shared.fillDemoHistory()
+            let kind: SensorChartKind = args[i + 1] == "fans" ? .fans : .temperature
+            snapshot(SensorChart(kind: kind, history: ToolboxModel.shared.sensorHistory).padding(14),
+                     size: NSSize(width: 340, height: 200), to: args[i + 2]); return
         }
         if let i = args.firstIndex(of: "--snapshot-menu"), i + 1 < args.count {
-            snapshot(ToolboxView().environmentObject(ToolboxModel()), size: NSSize(width: 340, height: 900), to: args[i + 1]); return
+            // `-panelChart temperature|fans` also opens that chart, filled with 10 minutes of sample data.
+            if UserDefaults.standard.string(forKey: "panelChart") != nil { ToolboxModel.shared.fillDemoHistory() }
+            snapshot(ToolboxContent(openDrivers: {}, openSettings: {})
+                .background(PanelShellBackdrop(cornerRadius: panelCornerRadius))
+                .environmentObject(ToolboxModel.shared),
+                     size: NSSize(width: 360, height: 900), to: args[i + 1]); return
         }
         // Debug: `--demo-hud` shows the hotkey popup for 8 s and quits. `-hudGlass regular|clear`
         // and `-hudAppearance dark|light|auto` (defaults args) try other looks.
@@ -45,14 +61,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
-        guard args.contains("--drivers") else { return }
-        let w = NSWindow(contentViewController: NSHostingController(rootView: DriversView()))
-        w.title = L("ThinkBook Drivers")
-        w.isReleasedWhenClosed = false
-        w.center()
-        w.makeKeyAndOrderFront(nil)
+
+        // Debug: `-demoHistory YES` starts with 10 minutes of sample sensor readings (for screenshots).
+        if UserDefaults.standard.bool(forKey: "demoHistory") { ToolboxModel.shared.fillDemoHistory() }
+        statusBarPanel = StatusBarPanelController(
+            model: ToolboxModel.shared,
+            openDrivers: { [weak self] in self?.openDriversWindow() },
+            openSettings: { [weak self] in self?.openSettingsWindow() }
+        )
+
+        if args.contains("--drivers") {
+            openDriversWindow()
+        }
+    }
+
+    func openDriversWindow() {
+        if driversWindow == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: DriversView()))
+            w.title = L("ThinkBook Drivers")
+            w.isReleasedWhenClosed = false
+            w.center()
+            driversWindow = w
+        }
+        driversWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        driversWindow = w
+    }
+
+    /// Opens the Settings scene's own window (native toolbar tabs). The app has no menu bar of its
+    /// own (LSUIElement), but SwiftUI still builds the app menu with "Settings…", so we press that
+    /// item. Hosting SettingsView in a plain NSWindow instead draws its TabView as a boxed control.
+    func openSettingsWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let item = Self.settingsMenuItem(in: NSApp.mainMenu), let menu = item.menu {
+            menu.performActionForItem(at: menu.index(of: item))
+            return
+        }
+        // Fallback: the same panes in an AppKit tab view controller with toolbar tabs.
+        if settingsWindow == nil {
+            let w = NSWindow(contentViewController: SettingsTabController(model: ToolboxModel.shared))
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            settingsWindow = w
+        }
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    private static func settingsMenuItem(in menu: NSMenu?) -> NSMenuItem? {
+        for item in menu?.items ?? [] {
+            if item.action == Selector(("showSettingsWindow:")) || item.keyEquivalent == "," && item.keyEquivalentModifierMask == .command {
+                return item
+            }
+            if let found = settingsMenuItem(in: item.submenu) { return found }
+        }
+        return nil
     }
 
     private func snapshot<V: View>(_ root: V, size: NSSize, to path: String) {
@@ -76,26 +138,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct ThinkBookToolboxApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = ToolboxModel()
+    @StateObject private var model = ToolboxModel.shared
 
     var body: some Scene {
-        MenuBarExtra {
-            ToolboxView()
-                .environmentObject(model)
-        } label: {
-            // Spoken label: the app's name plus the current power mode, not the symbol's name.
-            Image(systemName: model.state.performanceMode?.symbol ?? "laptopcomputer")
-                .accessibilityLabel(model.state.performanceMode.map { "ThinkBook Toolbox, " + $0.title }
-                                    ?? "ThinkBook Toolbox")
-        }
-        .menuBarExtraStyle(.window)
-
-        Window("ThinkBook Drivers", id: "drivers") {
-            DriversView()
-        }
-        .windowResizability(.contentSize)
-
-        // ⌘, / "Settings…": general and rarely changed options (Apple HIG, "Settings").
+        // The menu bar icon and its Liquid Glass NSPanel are owned by AppDelegate's
+        // StatusBarPanelController. Keeping Settings as a scene provides ⌘, and native chrome.
         Settings {
             SettingsView().environmentObject(model)
         }
@@ -105,11 +152,21 @@ struct ThinkBookToolboxApp: App {
 // The menu bar panel, in QuotaView's Liquid Glass style: a progressive tint over the system
 // panel glass; charcoal translucent cards; outlined option tiles with a selection mark; round
 // icon buttons in the footer. Dark, light or following macOS (Settings → General).
-struct ToolboxView: View {
+struct ToolboxContent: View {
     @EnvironmentObject var model: ToolboxModel
-    @Environment(\.openWindow) private var openWindow
+    let openDrivers: () -> Void
+    let openSettings: () -> Void
     @AppStorage(PanelAppearance.key) private var appearanceRaw = PanelAppearance.auto.rawValue
     private var appearance: PanelAppearance { PanelAppearance(rawValue: appearanceRaw) ?? .auto }
+    /// The sensor chart that is open in the panel, if any. Kept while the app runs.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var openChart: SensorChartKind? = {
+        switch UserDefaults.standard.string(forKey: "panelChart") {   // debug, see --snapshot-menu
+        case "temperature"?: return .temperature
+        case "fans"?: return .fans
+        default: return nil
+        }
+    }()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -131,7 +188,6 @@ struct ToolboxView: View {
         }
         .padding(14)
         .frame(width: 360)
-        .background(PanelGlassBackground(cornerRadius: panelCornerRadius, appearance: appearance))
         .panelAppearance(appearance)
         .onAppear { model.refresh() }
     }
@@ -147,26 +203,14 @@ struct ToolboxView: View {
             if let u = model.update {
                 Button { model.checkForUpdates(userInitiated: true) } label: {
                     Label("Update available", systemImage: "arrow.down.circle.fill")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Capsule().fill(Color.accentColor.opacity(0.85)))
-                        .foregroundStyle(.white)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PanelAccentPillStyle())
                 .help(L("Version %@ is available", u.version))
             } else if let efi = model.efiCheck, efi.isHigherVersion {
-                Button {
-                    NSApp.windows.first { $0.className.contains("MenuBarExtra") }?.close()
-                    openWindow(id: "drivers")
-                    NSApp.activate(ignoringOtherApps: true)
-                } label: {
+                Button(action: openDrivers) {
                     Label("EFI update", systemImage: "arrow.down.circle.fill")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Capsule().fill(Color.accentColor.opacity(0.85)))
-                        .foregroundStyle(.white)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PanelAccentPillStyle())
                 .help(L("OpenCore EFI %@ is available", efi.latest.tag))
             } else {
                 Text(verbatim: "v" + Updater.currentVersion)
@@ -185,25 +229,68 @@ struct ToolboxView: View {
             } else {
                 Text("Not available").foregroundStyle(.secondary)
             }
+            if let warning = model.chargerWarning {
+                Label(warning, systemImage: "powerplug.portrait.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 2)
+            }
             // Temperatures and fans together, below the modes.
             if let s = model.sensors {
                 PanelDivider()
-                PanelRow(title: "Temperature", symbol: "thermometer.medium", color: .red, bold: false) {
-                    Text(verbatim: s.gpuTempC > 0 ? "CPU \(s.cpuTempC)°C · GPU \(s.gpuTempC)°C" : "CPU \(s.cpuTempC)°C")
-                        .monospacedDigit().foregroundStyle(.secondary)
+                chartRow(.temperature) {
+                    PanelRow(title: "Temperature", symbol: "thermometer.medium", color: .red, bold: false) {
+                        Text(verbatim: s.gpuTempC > 0 ? "CPU \(s.cpuTempC)°C · GPU \(s.gpuTempC)°C" : "CPU \(s.cpuTempC)°C")
+                            .monospacedDigit().foregroundStyle(.secondary)
+                        chevron(.temperature)
+                    }
                 }
-                PanelRow(title: "Fans", symbol: "fan.fill", color: .teal, bold: false) {
-                    Text(verbatim: [s.fan1RPM, s.fan2RPM].map(rpm).joined(separator: " · "))
-                        .monospacedDigit().foregroundStyle(.secondary)
+                chartRow(.fans) {
+                    PanelRow(title: "Fans", symbol: "fan.fill", color: .teal, bold: false) {
+                        Text(verbatim: [s.fan1RPM, s.fan2RPM].map(rpm).joined(separator: " · "))
+                            .monospacedDigit().foregroundStyle(.secondary)
+                        chevron(.fans)
+                    }
                 }
             }
         }
     }
 
+    /// A sensor row that opens its history chart underneath when clicked. The chart unfolds with
+    /// an animated height, which the panel window follows frame by frame (see StatusBarPanel).
+    private func chartRow<Row: View>(_ kind: SensorChartKind, @ViewBuilder row: () -> Row) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                let next: SensorChartKind? = openChart == kind ? nil : kind
+                if reduceMotion { openChart = next } else {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) { openChart = next }
+                }
+            } label: {
+                row().contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(Text(openChart == kind ? "Hide history" : "Show history"))
+            .accessibilityHint(Text(openChart == kind ? "Hides the history chart" : "Shows a chart of the last 10 minutes"))
+            SensorChart(kind: kind, history: model.sensorHistory)
+                .padding(.top, 8)
+                .modifier(Unfold(progress: openChart == kind ? 1 : 0, height: SensorChart.height + 8))
+        }
+    }
+
+    private func chevron(_ kind: SensorChartKind) -> some View {
+        Image(systemName: "chevron.right")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.tertiary)
+            .rotationEffect(.degrees(openChart == kind ? 90 : 0))
+            .accessibilityHidden(true)
+    }
+
     private var soundCard: some View {
         PanelCard {
             PanelRow(title: "Speaker tuning",
-                     subtitle: model.speakerOutputIsBuiltIn ? nil : "Built-in speakers only",
+                     subtitle: !model.speakerOutputIsBuiltIn ? "Built-in speakers only"
+                        : ThinkBookModel.current == .g6ADR ? "Tuned for the G4 speakers" : nil,
                      symbol: "hifispeaker.2.fill", color: .pink) {
                 Toggle("", isOn: Binding(get: { model.speakerTuning && model.speakerOutputIsBuiltIn },
                                          set: { model.speakerTuning = $0 }))
@@ -266,23 +353,18 @@ struct ToolboxView: View {
     }
 
     /// Drivers (with its label) on the left, where it used to be; Settings and Quit as round
-    /// icon buttons on the right.
+    /// Liquid Glass icon buttons on the right.
     private var footer: some View {
         HStack(spacing: 8) {
-            Button {
-                // Close the menu bar panel first so it doesn't sit on top of the Drivers window.
-                // (`dismiss` does not close a MenuBarExtra panel; closing its window does, and
-                // clicking the menu bar icon opens it again as usual.)
-                NSApp.windows.first { $0.className.contains("MenuBarExtra") }?.close()
-                openWindow(id: "drivers")
-                NSApp.activate(ignoringOtherApps: true)
-            } label: {
+            Button(action: openDrivers) {
                 Label("Drivers", systemImage: "wrench.and.screwdriver").fixedSize()
             }
             .buttonStyle(PanelCapsuleButtonStyle())
             Spacer(minLength: 8)
             Group {
-                OpenSettingsButton(iconOnly: true)
+                Button(action: openSettings) { Image(systemName: "gearshape") }
+                    .help(L("Settings"))
+                    .accessibilityLabel(Text("Settings"))
                 Button { NSApplication.shared.terminate(nil) } label: { Image(systemName: "power") }
                     .help(L("Quit"))
                     .accessibilityLabel(Text("Quit"))

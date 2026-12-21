@@ -13,6 +13,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public var performanceMode: String?      // PerformanceMode.rawValue
     public var conservationMode: Bool?
     public var rapidCharge: Bool?
+    public var fnLock: Bool?
     public var speakerTuning: Bool?
     public var speakerProfile: String?       // SpeakerProfile.rawValue
     public var cpuTempC: Int?
@@ -46,5 +47,37 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         guard let data = try? e.encode(self) else { return false }
         try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
         return (try? data.write(to: Self.url, options: .atomic)) != nil
+    }
+}
+
+/// Requests the Control Center controls send to the app. Controls run in the sandboxed widget
+/// extension, which can't reach the driver, so they post a Darwin notification and the running
+/// app does the work (then rewrites the snapshot, which the controls read back).
+public enum ToolboxCommand: Equatable, Sendable {
+    case setPerformance(String)     // PerformanceMode.rawValue
+    case nextPerformance
+    case fnLock(Bool)
+    case speakerTuning(Bool)
+
+    static let prefix = "local.thinkbook.Toolbox.command."
+    static let performanceModes = ["batterySaving", "intelligentCooling", "extremePerformance"]
+
+    public var name: String {
+        switch self {
+        case .setPerformance(let m): return Self.prefix + "performance." + m
+        case .nextPerformance: return Self.prefix + "performance.next"
+        case .fnLock(let on): return Self.prefix + "fnLock." + (on ? "on" : "off")
+        case .speakerTuning(let on): return Self.prefix + "speakerTuning." + (on ? "on" : "off")
+        }
+    }
+
+    public static var all: [ToolboxCommand] {
+        performanceModes.map { .setPerformance($0) } + [.nextPerformance, .fnLock(true), .fnLock(false),
+                                                        .speakerTuning(true), .speakerTuning(false)]
+    }
+
+    public func post() {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName(name as CFString), nil, nil, true)
     }
 }
