@@ -27,7 +27,7 @@
   - [1. 菜单栏主面板](#1-菜单栏主面板)
   - [2. 驱动监控与 OpenCore EFI 自动更新（G6 ADR）](#2-驱动监控与-opencore-efi-自动更新g6-adr)
   - [3. 一键切换 `-v` 啰嗦模式启动](#3-一键切换--v-啰嗦模式启动)
-  - [4. 设置窗口（通用 / 键盘 / 电池）](#4-设置窗口通用--键盘--电池)
+  - [4. 设置窗口（通用 / 键盘 / 显示 / 电池）](#4-设置窗口通用--键盘--显示--电池)
   - [5. 桌面小组件与快捷键浮窗](#5-桌面小组件与快捷键浮窗)
   - [6. 命令行工具 `tbctl`](#6-命令行工具-tbctl)
 - [常见问题排查](#常见问题排查)
@@ -158,27 +158,33 @@
 
 ---
 
-### 4. 设置窗口（通用 / 键盘 / 电池）
+### 4. 设置窗口（通用 / 键盘 / 显示 / 电池）
 
 点击主面板右下角齿轮图标（或按 `⌘,`）打开设置：
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="docs/screenshots/g6-adr-settings-general.jpg" alt="设置 — 通用" /><br/><sub><b>通用与自动更新</b></sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/g6-adr-settings-keyboard.png" alt="设置 — 键盘" /><br/><sub><b>键盘与静音灯</b></sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/g6-adr-settings-battery.jpg" alt="设置 — 电池" /><br/><sub><b>电池健康与养护</b></sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-general.jpg" alt="设置 — 通用" /><br/><sub><b>通用与自动更新</b></sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-keyboard.png" alt="设置 — 键盘" /><br/><sub><b>键盘与静音灯</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-display.png" alt="设置 — 显示（出厂色彩校准）" /><br/><sub><b>显示与出厂 X-Rite 色彩校准</b></sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-battery.jpg" alt="设置 — 电池" /><br/><sub><b>电池健康与养护</b></sub></td>
   </tr>
 </table>
 
 - **通用**：
-  - **登录时启动**、**启动时重新应用性能模式**、**面板外观**（自动 / 深色 / 浅色）。
+  - **登录时启动**、**启动时重新应用性能模式**、**随充电器切换性能模式**（拔电/插电分别记忆上次模式）、**面板外观**（自动 / 深色 / 浅色）。
   - **更新**：独立开关 **自动检查应用更新**，或点 **检查更新…** 手动检查；发现新版时弹出完整双语更新日志窗口，由你选择 **稍后** 或 **下载并更新**（内置 GitHub API `HTTP 403/429` 无限流自动回退）。
   - **OpenCore EFI 更新**（G6 ADR）：独立开关 **自动检查驱动 / EFI 更新**、快捷切换 **以 `-v` 啰嗦模式启动**、查看当前 EFI 状态并一键打开 EFI 更新页。
 - **键盘**：
   - **静音键与指示灯**：F1（扬声器静音）与 F4（麦克风静音，需配套 SSDT）状态灯与 macOS 同步。
   - **截屏键**：F10 区域截屏到剪贴板（会占用 `⌘⇧S`），PrtSc 打开系统截屏工具栏。
+- **显示（出厂色彩校准）**：
+  - 自动在已挂载的 Windows 分区查找联想每台出厂经 X-Rite 实测的校色文件（如 `TPLCD_1659_Default.icm`），校验屏幕型号（如 `CSW 1659`）并展示色准（平均 ΔE / 最大 ΔE）与测量亮度条件，支持一键安装、**选择文件…** 手动导入、**重新安装**或**关闭**恢复 macOS 默认描述文件。
+  - macOS 原生色彩管理会自动将所有应用转换至该描述文件，无需联想 Windows 下的 sRGB / P3 / Adobe RGB 切换模式。
 - **电池**：
-  - 实时查看电量、充放电功率、健康度、循环次数与电池温度。
+  - 实时查看电量、充放电功率、电压与电流、容量、健康度、循环次数、电池温度与充电器功率（低功率充电器掉电提醒）。
   - **养护模式**：充到约 80% 停止充电以延长电池寿命（开启快充时会自动关闭养护模式）。
   - **快速充电**：加速充电。
   - **USB 常供电**：睡眠时继续为 USB 设备供电。

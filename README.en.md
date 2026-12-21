@@ -27,7 +27,7 @@ A native macOS menu-bar replacement for Lenovo Vantage on the **ThinkBook 16p 20
   - [1. Menu Bar Panel](#1-menu-bar-panel)
   - [2. Drivers Dashboard & Safe OpenCore EFI Auto-Updater (G6 ADR)](#2-drivers-dashboard--safe-opencore-efi-auto-updater-g6-adr)
   - [3. Safe Verbose Boot (`-v`) Toggle](#3-safe-verbose-boot--v-toggle)
-  - [4. Settings Window (General / Keyboard / Battery)](#4-settings-window-general--keyboard--battery)
+  - [4. Settings Window (General / Keyboard / Display / Battery)](#4-settings-window-general--keyboard--display--battery)
   - [5. Desktop Widget & Hotkey HUD Popups](#5-desktop-widget--hotkey-hud-popups)
   - [6. Command Line (`tbctl`)](#6-command-line-tbctl)
 - [Troubleshooting](#troubleshooting)
@@ -146,21 +146,25 @@ Available in both **Drivers → OpenCore EFI & Updates** and **Settings → Gene
 
 ---
 
-### 4. Settings Window (General / Keyboard / Battery)
+### 4. Settings Window (General / Keyboard / Display / Battery)
 
 Open **Settings** from the gear button or `⌘,`:
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="docs/screenshots/g6-adr-settings-general.jpg" alt="Settings — General" /><br/><sub><b>General & Updates</b></sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/g6-adr-settings-keyboard.png" alt="Settings — Keyboard" /><br/><sub><b>Keyboard & Mute LEDs</b></sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/g6-adr-settings-battery.jpg" alt="Settings — Battery" /><br/><sub><b>Battery & Charging</b></sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-general.jpg" alt="Settings — General" /><br/><sub><b>General & Updates</b></sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-keyboard.png" alt="Settings — Keyboard" /><br/><sub><b>Keyboard & Mute LEDs</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-display.png" alt="Settings — Display (Factory Color Calibration)" /><br/><sub><b>Display & Factory X-Rite Calibration</b></sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-battery.jpg" alt="Settings — Battery" /><br/><sub><b>Battery & Charging</b></sub></td>
   </tr>
 </table>
 
-- **General**: Launch at login, re-apply power mode at launch, panel appearance (`Auto / Dark / Light`), independent **Automatically check for app updates** and **Automatically check for EFI updates** toggles, manual **Check for Updates…** (displays full changelog before downloading, with automatic zero-rate-limit fallback on GitHub API `HTTP 403/429`), and the **Verbose boot (`-v`)** toggle.
+- **General**: Launch at login, re-apply power mode at launch, **switch power mode with the charger** (remembers separate AC and battery modes), panel appearance (`Auto / Dark / Light`), independent **Automatically check for app updates** and **Automatically check for EFI updates** toggles, manual **Check for Updates…** (displays full changelog before downloading, with automatic zero-rate-limit fallback on GitHub API `HTTP 403/429`), and the **Verbose boot (`-v`)** toggle.
 - **Keyboard**: **Mute keys & lights** (F1/F4 LEDs follow macOS mute) and **Screenshot keys** (F10 area-to-clipboard via `⌘⇧S`, PrtSc screenshot toolbar).
-- **Battery**: Live charge, wattage, health, cycle count, temperature, **Conservation mode (~80%)**, **Rapid charge**, and **Always-on USB**.
+- **Display (Factory Color Calibration)**: Automatically finds Lenovo's per-unit X-Rite factory calibration profile (`TPLCD_<panel>_Default.icm`, e.g. `CSW 1659`) on your mounted Windows partition, validates the panel ID, displays ΔE2000 accuracy and measurement conditions, and lets you apply, choose a file manually, reinstall, or turn off to revert to macOS's default profile.
+- **Battery**: Live charge, wattage, voltage/current, max vs design capacity, charger wattage & drain warning, health, cycle count, temperature, **Conservation mode (~80%)**, **Rapid charge**, and **Always-on USB**.
 
 ---
 
