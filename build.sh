@@ -102,8 +102,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 	<key>CFBundleIdentifier</key><string>local.thinkbook.Toolbox</string>
 	<key>CFBundleName</key><string>ThinkBook 16p G6 Toolbox</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>3.1.3</string>
-	<key>CFBundleVersion</key><string>26</string>
+	<key>CFBundleShortVersionString</key><string>3.1.3.1</string>
+	<key>CFBundleVersion</key><string>27</string>
 	<key>NSAudioCaptureUsageDescription</key><string>Speaker tuning passes system audio through the ThinkBook speaker EQ before it reaches the built-in speakers. Nothing is recorded or saved.</string>
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>LSUIElement</key><true/>

@@ -5,24 +5,47 @@ import ThinkBookKit
 // The app's Settings window (⌘, / "Settings…"). Per Apple's HIG, general and rarely changed
 // options live here; the menu bar panel keeps the controls people use day to day.
 
+enum SettingsTab: String {
+    case general
+    case keyboard
+    case display
+    case battery
+    case updates
+}
+
 struct SettingsView: View {
     @EnvironmentObject var model: ToolboxModel
+    @State private var selectedTab: SettingsTab
+
+    init(initialTab: SettingsTab = .general) {
+        _selectedTab = State(initialValue: initialTab)
+    }
 
     var body: some View {
-        TabView {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
-            KeyboardSettings().tabItem { Label("Keyboard", systemImage: "keyboard") }
-            DisplaySettings().tabItem { Label("Display", systemImage: "display") }
-            PowerSettings().tabItem { Label("Battery", systemImage: "battery.75percent") }
+        TabView(selection: $selectedTab) {
+            GeneralSettings()
+                .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
+            KeyboardSettings()
+                .tabItem { Label("Keyboard", systemImage: "keyboard") }
+                .tag(SettingsTab.keyboard)
+            DisplaySettings()
+                .tabItem { Label("Display", systemImage: "display") }
+                .tag(SettingsTab.display)
+            PowerSettings()
+                .tabItem { Label("Battery", systemImage: "battery.75percent") }
+                .tag(SettingsTab.battery)
+            UpdatesSettings()
+                .tabItem { Label("Updates", systemImage: "arrow.triangle.2.circlepath") }
+                .tag(SettingsTab.updates)
         }
-        .frame(width: 460)
+        .frame(width: 480)
         .environmentObject(model)
     }
 }
 
 struct GeneralSettings: View {
     @EnvironmentObject var model: ToolboxModel
-    @Environment(\.openWindow) private var openWindow
     @AppStorage(PanelAppearance.key) private var panelAppearance = PanelAppearance.auto.rawValue
 
     var body: some View {
@@ -39,6 +62,18 @@ struct GeneralSettings: View {
                 }
                 .pickerStyle(.segmented)
             }
+        }
+        .formStyle(.grouped)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct UpdatesSettings: View {
+    @EnvironmentObject var model: ToolboxModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Form {
             Section {
                 Toggle("Automatically check for app updates", isOn: $model.autoCheckAppUpdates)
                 Toggle(isOn: $model.includeBetaAppUpdates) {
@@ -46,16 +81,17 @@ struct GeneralSettings: View {
                     Text("Include pre-release beta builds when checking for app updates")
                 }
                 LabeledContent("Version") {
-                    Text(verbatim: Updater.currentVersion).monospacedDigit()
-                }
-                HStack {
-                    Spacer()
-                    Button("Check for Updates…") { model.checkForUpdates(userInitiated: true) }
-                        .glassButtonStyle()
-                        .disabled(model.updating)
+                    HStack(spacing: 10) {
+                        Text(verbatim: Updater.currentVersion)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Button("Check for Updates…") { model.checkForUpdates(userInitiated: true) }
+                            .controlSize(.small)
+                            .disabled(model.updating)
+                    }
                 }
             } header: {
-                Text("Updates")
+                Text("App Updates")
             }
             if model.isG6ADR {
                 Section {
@@ -76,21 +112,23 @@ struct GeneralSettings: View {
                         Text(note).font(.caption).foregroundStyle(.secondary)
                     }
                     LabeledContent("OpenCore EFI") {
-                        if model.checkingEFI {
-                            HStack(spacing: 6) {
+                        HStack(spacing: 8) {
+                            if model.checkingEFI {
                                 ProgressView().controlSize(.small)
                                 Text("Checking…").foregroundStyle(.secondary)
-                            }
-                        } else if let check = model.efiCheck {
-                            HStack(spacing: 6) {
+                            } else if let check = model.efiCheck {
                                 if check.isHigherVersion {
                                     Label(L("%@ available", check.latest.tag), systemImage: "arrow.down.circle.fill")
                                         .foregroundStyle(.blue)
+                                        .lineLimit(1)
                                 } else if let cur = check.installedVersion {
                                     Label(L("Up to date (v%@)", cur), systemImage: "checkmark.circle.fill")
                                         .foregroundStyle(.green)
+                                        .lineLimit(1)
                                 } else {
-                                    Text(L("Latest: %@", check.latest.tag)).foregroundStyle(.secondary)
+                                    Text(L("Latest: %@", check.latest.tag))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
                                 if check.latest.isPrerelease {
                                     Text("Beta")
@@ -100,22 +138,19 @@ struct GeneralSettings: View {
                                         .padding(.vertical, 1)
                                         .background(Color.orange.opacity(0.16), in: Capsule())
                                 }
+                            } else if let err = model.efiCheckError {
+                                Text(err).font(.caption).foregroundStyle(.orange).lineLimit(1)
+                            } else {
+                                Text("Not checked yet").foregroundStyle(.secondary)
                             }
-                        } else if let err = model.efiCheckError {
-                            Text(err).font(.caption).foregroundStyle(.orange).lineLimit(1)
-                        } else {
-                            Text("Not checked yet").foregroundStyle(.secondary)
+                            Button("Check EFI Updates…") {
+                                model.checkForEFIUpdates()
+                                openWindow(id: "drivers")
+                                NSApp.activate(ignoringOtherApps: true)
+                            }
+                            .controlSize(.small)
+                            .disabled(model.checkingEFI)
                         }
-                    }
-                    HStack {
-                        Spacer()
-                        Button("Check EFI Updates…") {
-                            model.checkForEFIUpdates()
-                            openWindow(id: "drivers")
-                            NSApp.activate(ignoringOtherApps: true)
-                        }
-                        .glassButtonStyle()
-                        .disabled(model.checkingEFI)
                     }
                 } header: {
                     Text("OpenCore EFI Updates")
@@ -262,7 +297,7 @@ final class SettingsTabController: NSTabViewController {
         super.init(nibName: nil, bundle: nil)
         tabStyle = .toolbar
         func pane<V: View>(_ view: V, _ title: String, _ symbol: String) -> NSTabViewItem {
-            let host = NSHostingController(rootView: view.frame(width: 460).environmentObject(model))
+            let host = NSHostingController(rootView: view.frame(width: 480).environmentObject(model))
             host.sizingOptions = [.preferredContentSize]
             let item = NSTabViewItem(viewController: host)
             item.label = L(title)
@@ -271,7 +306,9 @@ final class SettingsTabController: NSTabViewController {
         }
         addTabViewItem(pane(GeneralSettings(), "General", "gearshape"))
         addTabViewItem(pane(KeyboardSettings(), "Keyboard", "keyboard"))
+        addTabViewItem(pane(DisplaySettings(), "Display", "display"))
         addTabViewItem(pane(PowerSettings(), "Battery", "battery.75percent"))
+        addTabViewItem(pane(UpdatesSettings(), "Updates", "arrow.triangle.2.circlepath"))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

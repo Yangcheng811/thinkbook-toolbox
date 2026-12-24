@@ -18,7 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             snapshot(DriversView(), size: NSSize(width: 640, height: 900), to: args[i + 1]); return
         }
         if let i = args.firstIndex(of: "--snapshot-settings"), i + 1 < args.count {
-            snapshot(SettingsView().environmentObject(ToolboxModel.shared), size: NSSize(width: 460, height: 420), to: args[i + 1]); return
+            let tab = UserDefaults.standard.string(forKey: "settingsTab").flatMap(SettingsTab.init(rawValue:)) ?? .general
+            snapshot(SettingsView(initialTab: tab).environmentObject(ToolboxModel.shared), size: NSSize(width: 480, height: 800), to: args[i + 1]); return
         }
         // `--snapshot-chart temperature|fans <file.png>`: the panel chart alone, with sample data.
         if let i = args.firstIndex(of: "--snapshot-chart"), i + 2 < args.count {

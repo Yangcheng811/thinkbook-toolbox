@@ -574,3 +574,4 @@
 "Beta version %@ is available" = "有新测试版 %@ 可用";
 "EFI Beta" = "EFI 测试版";
 "OpenCore EFI %@ (Beta) is available" = "发现新版 OpenCore EFI %@（测试版）";
+"App Updates" = "应用更新";
