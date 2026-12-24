@@ -19,7 +19,8 @@ tbctl — ThinkBook toolbox command line
   tbctl color [install [file.icm] | off]        factory X-Rite color calibration for the panel
   tbctl fnq-bit [0-15|off]                      VPC event bit that means Fn+Q (G6 ADR defaults to bit 0)
   tbctl drivers [--report]                      hardware & driver status (or Markdown report), EFI partitions
-  tbctl efi-check [discrete|hybrid]             check GitHub Releases for OpenCore EFI updates (G6 ADR)
+  tbctl efi-check [discrete|hybrid] [--beta|--stable]
+                                                check GitHub Releases for OpenCore EFI updates (G6 ADR)
   tbctl efi-verify <efi.zip> [sha256]           verify local EFI archive SHA-256 and OpenCore structure
   tbctl verbose [on|off]                        show or toggle OpenCore -v verbose boot flag in config.plist
   tbctl nvdec-fix [on|off]                      show or toggle RTX 5060 green-screen fix in nvrm610.conf
@@ -127,8 +128,18 @@ if cmd == "drivers" {
 }
 if cmd == "efi-check" {
     let g6 = G6ADRDriversStatus.read()
+    var channelArg: String?
+    var includeBetas = EFIUpdater.includeBetaUpdates
+    for tok in args.dropFirst() {
+        switch tok.lowercased() {
+        case "--beta": includeBetas = true
+        case "--stable": includeBetas = false
+        default:
+            if channelArg == nil { channelArg = tok } else { fail(usage) }
+        }
+    }
     let channel: EFIChannel
-    switch args.dropFirst().first?.lowercased() {
+    switch channelArg?.lowercased() {
     case "discrete", "main": channel = .discrete
     case "hybrid", "igpu": channel = .hybrid
     case nil: channel = EFIChannel.detectedDefault(from: g6)
@@ -139,8 +150,9 @@ if cmd == "efi-check" {
     Task {
         defer { sem.signal() }
         do {
-            let res = try await EFIUpdater.check(channel: channel, efi: efi)
+            let res = try await EFIUpdater.check(channel: channel, efi: efi, includeBetas: includeBetas)
             print("Channel     \(channel.title)")
+            print("Beta        \(includeBetas ? "on" : "off")")
             if let cur = res.installedVersion {
                 print("Installed   v\(cur)")
             } else if let other = res.installedInfo {
@@ -148,7 +160,7 @@ if cmd == "efi-check" {
             } else {
                 print("Installed   not recorded")
             }
-            print("Latest      \(res.latest.tag)  (\(res.latest.zipName))")
+            print("Latest      \(res.latest.tag)\(res.latest.isPrerelease ? " (Beta)" : "")  (\(res.latest.zipName))")
             if let sha = res.latest.expectedSHA256 { print("SHA-256     \(sha)") }
             print("Status      \(res.isHigherVersion ? "update available" : (res.installedVersion != nil ? "up to date" : "ready to install"))")
             if res.releases.count > 1 {

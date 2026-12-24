@@ -127,10 +127,23 @@ final class ToolboxModel: ObservableObject {
     @Published var autoCheckAppUpdates: Bool = Updater.autoCheckEnabled {
         didSet { Updater.autoCheckEnabled = autoCheckAppUpdates }
     }
+    @Published var includeBetaAppUpdates: Bool = Updater.includeBetaUpdates {
+        didSet {
+            Updater.includeBetaUpdates = includeBetaAppUpdates
+            dismissedUpdate = nil
+            if !includeBetaAppUpdates, update?.isPrerelease == true {
+                update = nil
+            }
+            checkForUpdates()
+        }
+    }
     private var dismissedUpdate: String?
     private var updateTimer: Timer?
     private var efiCheckObserver: NSObjectProtocol?
     private var verboseBootObserver: NSObjectProtocol?
+    private var includeBetaEFIObserver: NSObjectProtocol?
+    private var syncingBetaEFI = false
+    private var efiCheckToken = 0
 
     // MARK: OpenCore EFI Updates (ThinkBook 16p 2025 G6 ADR)
 
@@ -143,6 +156,17 @@ final class ToolboxModel: ObservableObject {
             EFIUpdater.autoCheckEnabled = autoCheckEFIUpdates
             if autoCheckEFIUpdates && isG6ADR && efiCheck == nil {
                 checkForEFIUpdates()
+            }
+        }
+    }
+    @Published var includeBetaEFIUpdates: Bool = EFIUpdater.includeBetaUpdates {
+        didSet {
+            EFIUpdater.includeBetaUpdates = includeBetaEFIUpdates
+            if !syncingBetaEFI {
+                NotificationCenter.default.post(name: .thinkBookIncludeBetaEFIUpdated, object: includeBetaEFIUpdates)
+                if isG6ADR {
+                    checkForEFIUpdates(force: true)
+                }
             }
         }
     }
@@ -166,6 +190,18 @@ final class ToolboxModel: ObservableObject {
                 Task { @MainActor in self?.verboseBoot = status }
             }
         }
+        includeBetaEFIObserver = NotificationCenter.default.addObserver(
+            forName: .thinkBookIncludeBetaEFIUpdated, object: nil, queue: .main
+        ) { [weak self] note in
+            if let enabled = note.object as? Bool {
+                Task { @MainActor in
+                    guard let self, self.includeBetaEFIUpdates != enabled else { return }
+                    self.syncingBetaEFI = true
+                    self.includeBetaEFIUpdates = enabled
+                    self.syncingBetaEFI = false
+                }
+            }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             if self?.autoCheckAppUpdates == true {
                 self?.checkForUpdates()
@@ -186,19 +222,26 @@ final class ToolboxModel: ObservableObject {
         }
     }
 
-    func checkForEFIUpdates(channel: EFIChannel? = nil) {
-        guard isG6ADR, !checkingEFI else { return }
+    func checkForEFIUpdates(channel: EFIChannel? = nil, force: Bool = false) {
+        guard isG6ADR, force || !checkingEFI else { return }
+        efiCheckToken += 1
+        let token = efiCheckToken
         checkingEFI = true
         efiCheckError = nil
         let bootedEFI = EFIPartition.list().first
         let targetChannel = channel
             ?? EFIUpdater.installedInfo(efi: bootedEFI)?.channel
             ?? EFIChannel.detectedDefault(from: G6ADRDriversStatus.read())
+        let includeBetas = includeBetaEFIUpdates
         Task { @MainActor in
-            defer { checkingEFI = false }
+            defer { if self.efiCheckToken == token { self.checkingEFI = false } }
             do {
-                efiCheck = try await EFIUpdater.check(channel: targetChannel, efi: bootedEFI)
+                let res = try await EFIUpdater.check(channel: targetChannel, efi: bootedEFI, includeBetas: includeBetas)
+                guard self.efiCheckToken == token else { return }
+                efiCheck = res
+                NotificationCenter.default.post(name: .thinkBookEFICheckUpdated, object: res)
             } catch {
+                guard self.efiCheckToken == token else { return }
                 efiCheckError = "\(error)"
             }
         }
@@ -245,9 +288,11 @@ final class ToolboxModel: ObservableObject {
             updateStatus = L("Checking for updates…")
             UpdateWindow.shared.show(self)
         }
+        let includeBetas = includeBetaAppUpdates
         Task { @MainActor in
             do {
-                let r = try await Updater.check()
+                let r = try await Updater.check(includeBetas: includeBetas)
+                guard self.includeBetaAppUpdates == includeBetas else { return }
                 update = r
                 updateStatus = (r == nil && userInitiated) ? L("ThinkBook 16p G6 Toolbox is up to date.") : nil
                 if let r, userInitiated || r.version != dismissedUpdate { UpdateWindow.shared.show(self) }

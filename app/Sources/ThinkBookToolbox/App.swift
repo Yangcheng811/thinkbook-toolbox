@@ -202,16 +202,16 @@ struct ToolboxContent: View {
             // (checking by hand is "Check for Updates…" in Settings).
             if let u = model.update {
                 Button { model.checkForUpdates(userInitiated: true) } label: {
-                    Label("Update available", systemImage: "arrow.down.circle.fill")
+                    Label(u.isPrerelease ? "Beta update" : "Update available", systemImage: "arrow.down.circle.fill")
                 }
                 .buttonStyle(PanelAccentPillStyle())
-                .help(L("Version %@ is available", u.version))
+                .help(u.isPrerelease ? L("Beta version %@ is available", u.version) : L("Version %@ is available", u.version))
             } else if let efi = model.efiCheck, efi.isHigherVersion {
                 Button(action: openDrivers) {
-                    Label("EFI update", systemImage: "arrow.down.circle.fill")
+                    Label(efi.latest.isPrerelease ? "EFI Beta" : "EFI update", systemImage: "arrow.down.circle.fill")
                 }
                 .buttonStyle(PanelAccentPillStyle())
-                .help(L("OpenCore EFI %@ is available", efi.latest.tag))
+                .help(efi.latest.isPrerelease ? L("OpenCore EFI %@ (Beta) is available", efi.latest.tag) : L("OpenCore EFI %@ is available", efi.latest.tag))
             } else {
                 Text(verbatim: "v" + Updater.currentVersion)
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)

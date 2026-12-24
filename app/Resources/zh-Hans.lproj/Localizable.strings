@@ -563,3 +563,14 @@
 "Backed up nvrm610.conf to %@" = "已将 nvrm610.conf 备份至 %@";
 "Enabled RTX 5060 video green-screen fix in nvrm610.conf. Press Cmd+Q to restart your browser." = "已在 nvrm610.conf 开启 RTX 5060 视频绿屏修复，请按 Cmd+Q 重启浏览器生效。";
 "Restored default nvrm610.conf settings. Press Cmd+Q to restart your browser." = "已还原 nvrm610.conf 默认设置，请按 Cmd+Q 重启浏览器生效。";
+
+/* Beta update channels */
+"Receive beta updates" = "接收 Beta 版本更新";
+"Include pre-release beta builds when checking for app updates" = "检查应用更新时包含测试版 / 预发布构建";
+"Receive beta EFI updates" = "接收 Beta 版本 EFI 更新";
+"Include pre-release beta EFI versions when checking for updates" = "检查 EFI 更新时包含测试版 / 预发布版本";
+"Beta" = "Beta";
+"Beta update" = "测试版更新";
+"Beta version %@ is available" = "有新测试版 %@ 可用";
+"EFI Beta" = "EFI 测试版";
+"OpenCore EFI %@ (Beta) is available" = "发现新版 OpenCore EFI %@（测试版）";

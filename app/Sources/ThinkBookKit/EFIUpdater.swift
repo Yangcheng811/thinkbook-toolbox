@@ -149,7 +149,10 @@ public struct LocalEFIVerification: Equatable, Sendable {
     public var resolvedVersionTag: String {
         if case .matchedOfficial(let tag, _) = checksumStatus { return tag }
         let stem = fileURL.deletingPathExtension().lastPathComponent
-        if let r = stem.range(of: #"v\d+\.\d+(?:\.\d+)?(?:-igpu)?"#, options: [.regularExpression, .caseInsensitive]) {
+        if let r = stem.range(
+            of: #"v\d+\.\d+(?:\.\d+)?(?:-igpu)?(?:-(?:alpha|beta|rc)(?:\.\d+)?)?(?:-igpu)?"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) {
             return String(stem[r])
         }
         return stem
@@ -200,6 +203,7 @@ public enum EFIUpdater {
     public static let versionsPageURL = URL(string: "https://github.com/\(repo)/blob/main/VERSIONS.md")!
     public static let versionFileName = ".thinkbook-efi-version"
     public static let autoCheckDefaultsKey = "autoCheckEFIUpdates"
+    public static let includeBetaDefaultsKey = "includeBetaEFIUpdates"
 
     public static var backupsRoot: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -216,6 +220,11 @@ public enum EFIUpdater {
     public static var autoCheckEnabled: Bool {
         get { UserDefaults.standard.object(forKey: autoCheckDefaultsKey) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: autoCheckDefaultsKey) }
+    }
+
+    public static var includeBetaUpdates: Bool {
+        get { UserDefaults.standard.bool(forKey: includeBetaDefaultsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: includeBetaDefaultsKey) }
     }
 
     /// Normalizes tags like "v1.2.2" -> "1.2.2" and "v1.0.2-igpu" -> "1.0.2-igpu".
@@ -239,16 +248,30 @@ public enum EFIUpdater {
         return nil
     }
 
-    /// Compares EFI versions within a channel (ignoring leading "v" and "-igpu" channel suffix).
+    /// Strips leading "v" and the "-igpu" channel token while preserving any prerelease suffix
+    /// (e.g. "v1.0.4-igpu-beta.2" -> "1.0.4-beta.2", "v1.0.4-igpu" -> "1.0.4").
+    public static func comparableVersion(_ s: String) -> String {
+        let norm = normalizeVersion(s)
+        let parts = norm.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        guard !parts.isEmpty else { return norm }
+        let filtered = [parts[0]] + parts.dropFirst().filter { $0.lowercased() != "igpu" }
+        return filtered.joined(separator: "-")
+    }
+
+    /// Compares EFI versions within a channel (ignoring leading "v" and "-igpu" channel token).
     public static func isNewer(_ a: String, than b: String) -> Bool {
-        func core(_ s: String) -> String {
-            var t = normalizeVersion(s)
-            if t.lowercased().hasSuffix("-igpu") {
-                t = String(t.dropLast(5))
-            }
-            return t
+        Updater.isNewer(comparableVersion(a), than: comparableVersion(b))
+    }
+
+    /// Selects the latest release in a channel respecting `includeBetas` while always excluding deprecated releases.
+    public static func selectLatest(from channelReleases: [EFIRelease], includeBetas: Bool) -> EFIRelease? {
+        let sorted = channelReleases.sorted { isNewer($0.version, than: $1.version) }
+        if includeBetas {
+            return sorted.first { !$0.isDeprecated } ?? sorted.first
         }
-        return Updater.isNewer(core(a), than: core(b))
+        return sorted.first { !$0.isPrerelease && !$0.isDeprecated }
+            ?? sorted.first { !$0.isDeprecated }
+            ?? sorted.first
     }
 
     /// Detects which channel a mounted EFI's config.plist belongs to (checks RembrandtGfx.kext).
@@ -335,7 +358,11 @@ public enum EFIUpdater {
 
     // MARK: - Check GitHub Releases + VERSIONS.md Archive
 
-    public static func check(channel: EFIChannel, efi: EFIPartition? = nil) async throws -> EFICheckResult {
+    public static func check(
+        channel: EFIChannel,
+        efi: EFIPartition? = nil,
+        includeBetas: Bool = EFIUpdater.includeBetaUpdates
+    ) async throws -> EFICheckResult {
         async let releasesTask = fetchGitHubReleases()
         async let versionsTask = fetchVersionsMarkdown()
 
@@ -387,8 +414,7 @@ public enum EFIUpdater {
             .filter { $0.channel == channel }
             .sorted { isNewer($0.version, than: $1.version) }
 
-        let stableLatest = channelReleases.first { !$0.isPrerelease && !$0.isDeprecated }
-        guard let latest = stableLatest ?? channelReleases.first else {
+        guard let latest = selectLatest(from: channelReleases, includeBetas: includeBetas) else {
             throw EFIUpdateError.noRelease(channel)
         }
         let info = installedInfo(efi: efi)
@@ -424,7 +450,8 @@ public enum EFIUpdater {
         for item in list {
             if (item["draft"] as? Bool) == true { continue }
             guard let tag = item["tag_name"] as? String else { continue }
-            let isPre = (item["prerelease"] as? Bool) == true
+            let version = normalizeVersion(tag)
+            let isPre = (item["prerelease"] as? Bool) == true || Updater.isPrereleaseVersion(comparableVersion(version))
             let releaseChannel: EFIChannel = tag.lowercased().contains("igpu") ? .hybrid : .discrete
             let assets = item["assets"] as? [[String: Any]] ?? []
             let zipAsset = assets.first { a in
@@ -450,7 +477,6 @@ public enum EFIUpdater {
             let pubRaw = item["published_at"] as? String ?? item["created_at"] as? String
             let pubDate = pubRaw.flatMap { iso.date(from: $0) }
             let publishedAt = pubRaw.map { String($0.prefix(10)) }
-            let version = normalizeVersion(tag)
             out.append(EFIRelease(
                 tag: tag,
                 version: version,
@@ -526,7 +552,8 @@ public enum EFIUpdater {
                       let zipStr = kv["zip"],
                       let zipURL = URL(string: zipStr) else { continue }
                 let channel: EFIChannel = (kv["channel"] == "hybrid" || tag.lowercased().contains("igpu")) ? .hybrid : .discrete
-                let isPre = kv["prerelease"] == "true"
+                let version = normalizeVersion(tag)
+                let isPre = kv["prerelease"] == "true" || Updater.isPrereleaseVersion(comparableVersion(version))
                 let isDep = kv["deprecated"] == "true"
                 let pubRaw = kv["published"]
                 let pubDate = pubRaw.flatMap { iso.date(from: $0) }
@@ -538,7 +565,7 @@ public enum EFIUpdater {
 
                 results.append(EFIRelease(
                     tag: tag,
-                    version: normalizeVersion(tag),
+                    version: version,
                     channel: channel,
                     isPrerelease: isPre,
                     isDeprecated: isDep,

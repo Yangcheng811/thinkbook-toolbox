@@ -15,8 +15,17 @@ import CryptoKit
 public struct AppRelease: Equatable, Sendable {
     public let version: String
     public let notes: String
+    public let isPrerelease: Bool
     let dmgURL: URL
     let sha256URL: URL
+
+    public init(version: String, notes: String, isPrerelease: Bool = false, dmgURL: URL, sha256URL: URL) {
+        self.version = version
+        self.notes = notes
+        self.isPrerelease = isPrerelease
+        self.dmgURL = dmgURL
+        self.sha256URL = sha256URL
+    }
 }
 
 public enum UpdateError: Error, CustomStringConvertible {
@@ -44,23 +53,35 @@ public enum Updater {
     static let bundleID = "local.thinkbook.Toolbox"
 
     public static let autoCheckDefaultsKey = "autoCheckAppUpdates"
+    public static let includeBetaDefaultsKey = "includeBetaAppUpdates"
 
     public static var autoCheckEnabled: Bool {
         get { UserDefaults.standard.object(forKey: autoCheckDefaultsKey) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: autoCheckDefaultsKey) }
     }
 
+    public static var includeBetaUpdates: Bool {
+        get { UserDefaults.standard.bool(forKey: includeBetaDefaultsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: includeBetaDefaultsKey) }
+    }
+
     public static var currentVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
 
+    /// Returns true if a normalized version string carries a prerelease suffix (e.g. "3.1.3-beta.1").
+    public static func isPrereleaseVersion(_ version: String) -> Bool {
+        let t = version.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        return t.contains("-")
+    }
+
     /// "1.10.0" > "1.9.2"; a leading "v" is ignored. Pre-releases ("1.10.0-beta.2") sort before
     /// the release they lead to ("1.10.0"), so a beta build still updates to the official version.
-    /// (Betas are published as GitHub pre-releases, which /releases/latest never returns, so the
-    /// updater itself only ever offers official versions.)
     public static func isNewer(_ a: String, than b: String) -> Bool {
         func split(_ s: String) -> (core: [Int], pre: String?) {
-            let t = s.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
             let halves = t.split(separator: "-", maxSplits: 1).map(String.init)
             let core = (halves.first ?? "").split(separator: ".").map { Int($0) ?? 0 }
             return (core, halves.count > 1 ? halves[1] : nil)
@@ -75,14 +96,58 @@ public enum Updater {
         case (nil, _?): return true            // 1.10.0 > 1.10.0-beta.1
         case (_?, nil): return false           // 1.10.0-beta.1 < 1.10.0
         case let (p?, q?):                     // beta.2 > beta.1, beta.10 > beta.9
-            return p.compare(q, options: .numeric) == .orderedDescending
+            return p.compare(q, options: [.numeric, .caseInsensitive]) == .orderedDescending
         }
     }
 
+    /// Parses GitHub release dictionaries and selects the highest-version valid AppRelease newer
+    /// than `currentVersion` that has both `.dmg` and `.dmg.sha256` assets.
+    public static func selectBestRelease(
+        from items: [[String: Any]],
+        currentVersion: String = Updater.currentVersion,
+        includeBetas: Bool
+    ) -> AppRelease? {
+        var best: AppRelease?
+        for item in items {
+            if (item["draft"] as? Bool) == true { continue }
+            guard let tag = item["tag_name"] as? String else { continue }
+            let version = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            let isPre = (item["prerelease"] as? Bool) == true || isPrereleaseVersion(version)
+            if !includeBetas && isPre { continue }
+            guard isNewer(version, than: currentVersion) else { continue }
+            let assets = item["assets"] as? [[String: Any]] ?? []
+            func asset(_ name: String) -> URL? {
+                assets.first { $0["name"] as? String == name }
+                    .flatMap { $0["browser_download_url"] as? String }.flatMap(URL.init(string:))
+            }
+            guard let dmg = asset("ThinkBookToolbox-\(version).dmg"),
+                  let sha = asset("ThinkBookToolbox-\(version).dmg.sha256") else { continue }
+            let candidate = AppRelease(
+                version: version,
+                notes: item["body"] as? String ?? "",
+                isPrerelease: isPre,
+                dmgURL: dmg,
+                sha256URL: sha
+            )
+            if let cur = best {
+                if isNewer(candidate.version, than: cur.version) { best = candidate }
+            } else {
+                best = candidate
+            }
+        }
+        return best
+    }
+
     /// The latest release if it is newer than this app, else nil.
-    /// Falls back to GitHub's web redirect + Atom feed when api.github.com returns HTTP 403/429 (rate limit).
-    public static func check() async throws -> AppRelease? {
-        var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!)
+    /// When `includeBetas` is false, checks `/releases/latest` (stable releases only).
+    /// When `includeBetas` is true, checks `/releases?per_page=20` (including pre-releases, excluding drafts).
+    /// Falls back to GitHub's web redirect / Atom feed when api.github.com returns HTTP 403/429 (rate limit).
+    public static func check(includeBetas: Bool = Updater.includeBetaUpdates) async throws -> AppRelease? {
+        let endpoint = includeBetas
+            ? "https://api.github.com/repos/\(repo)/releases?per_page=20"
+            : "https://api.github.com/repos/\(repo)/releases/latest"
+        var req = URLRequest(url: URL(string: endpoint)!)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("ThinkBookToolbox/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
@@ -92,13 +157,23 @@ public enum Updater {
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse else { throw UpdateError.badResponse("no response") }
         if http.statusCode == 403 || http.statusCode == 429 {
-            return try await checkViaWebFallback()
+            return try await checkViaWebFallback(includeBetas: includeBetas)
         }
         guard http.statusCode == 200 else { throw UpdateError.badResponse("HTTP \(http.statusCode)") }
+
+        if includeBetas {
+            guard let list = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+                throw UpdateError.badResponse("unexpected reply")
+            }
+            return selectBestRelease(from: list, currentVersion: currentVersion, includeBetas: true)
+        }
+
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tag = json["tag_name"] as? String else { throw UpdateError.badResponse("unexpected reply") }
-        let version = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-        guard isNewer(version, than: currentVersion) else { return nil }
+        let version = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        let isPre = (json["prerelease"] as? Bool) == true || isPrereleaseVersion(version)
+        guard !isPre, isNewer(version, than: currentVersion) else { return nil }
         let assets = json["assets"] as? [[String: Any]] ?? []
         func asset(_ name: String) -> URL? {
             assets.first { $0["name"] as? String == name }
@@ -106,11 +181,15 @@ public enum Updater {
         }
         guard let dmg = asset("ThinkBookToolbox-\(version).dmg"),
               let sha = asset("ThinkBookToolbox-\(version).dmg.sha256") else { throw UpdateError.noAsset }
-        return AppRelease(version: version, notes: json["body"] as? String ?? "", dmgURL: dmg, sha256URL: sha)
+        return AppRelease(version: version, notes: json["body"] as? String ?? "", isPrerelease: false, dmgURL: dmg, sha256URL: sha)
     }
 
-    /// Zero-rate-limit fallback using github.com/releases/latest redirect + releases.atom when api.github.com is rate-limited.
-    private static func checkViaWebFallback() async throws -> AppRelease? {
+    /// Zero-rate-limit fallback using github.com/releases/latest redirect (stable) or releases.atom
+    /// (when beta updates are enabled) when api.github.com is rate-limited.
+    private static func checkViaWebFallback(includeBetas: Bool) async throws -> AppRelease? {
+        if includeBetas {
+            return try await checkViaAtomFallback()
+        }
         var headReq = URLRequest(url: URL(string: "https://github.com/\(repo)/releases/latest")!)
         headReq.httpMethod = "HEAD"
         headReq.setValue("ThinkBookToolbox/\(currentVersion)", forHTTPHeaderField: "User-Agent")
@@ -130,17 +209,97 @@ public enum Updater {
               let shaURL = URL(string: "\(base)/ThinkBookToolbox-\(version).dmg.sha256") else {
             throw UpdateError.noAsset
         }
-        var shaReq = URLRequest(url: shaURL)
-        shaReq.httpMethod = "HEAD"
-        shaReq.setValue("ThinkBookToolbox/\(currentVersion)", forHTTPHeaderField: "User-Agent")
-        shaReq.timeoutInterval = 15
-        let (_, shaResp) = try await URLSession.shared.data(for: shaReq)
-        guard let shaHTTP = shaResp as? HTTPURLResponse, (200..<400).contains(shaHTTP.statusCode) else {
+        guard await assetExists(at: shaURL) else {
             throw UpdateError.noAsset
         }
 
         let notes = await fetchAtomNotes(forTag: tag)
-        return AppRelease(version: version, notes: notes, dmgURL: dmgURL, sha256URL: shaURL)
+        return AppRelease(version: version, notes: notes, isPrerelease: false, dmgURL: dmgURL, sha256URL: shaURL)
+    }
+
+    private static func checkViaAtomFallback() async throws -> AppRelease? {
+        guard let url = URL(string: "https://github.com/\(repo)/releases.atom") else {
+            throw UpdateError.badResponse("HTTP 403 (API rate limit)")
+        }
+        var req = URLRequest(url: url)
+        req.setValue("ThinkBookToolbox/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 15
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            throw UpdateError.badResponse("HTTP 403 (API rate limit)")
+        }
+        let xml = String(decoding: data, as: UTF8.self)
+        let candidates = parseAtomEntries(xml)
+            .filter { isNewer($0.version, than: currentVersion) }
+            .sorted { isNewer($0.version, than: $1.version) }
+
+        for entry in candidates {
+            let base = "https://github.com/\(repo)/releases/download/\(entry.tag)"
+            guard let dmgURL = URL(string: "\(base)/ThinkBookToolbox-\(entry.version).dmg"),
+                  let shaURL = URL(string: "\(base)/ThinkBookToolbox-\(entry.version).dmg.sha256") else {
+                continue
+            }
+            let hasDMG = await assetExists(at: dmgURL)
+            if hasDMG, await assetExists(at: shaURL) {
+                return AppRelease(
+                    version: entry.version,
+                    notes: entry.notes,
+                    isPrerelease: isPrereleaseVersion(entry.version),
+                    dmgURL: dmgURL,
+                    sha256URL: shaURL
+                )
+            }
+        }
+        return nil
+    }
+
+    private static func assetExists(at url: URL) async -> Bool {
+        var req = URLRequest(url: url)
+        req.httpMethod = "HEAD"
+        req.setValue("ThinkBookToolbox/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 15
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse else { return false }
+        return (200..<400).contains(http.statusCode)
+    }
+
+    public struct AtomReleaseEntry: Equatable, Sendable {
+        public let tag: String
+        public let version: String
+        public let notes: String
+    }
+
+    /// Parses `<entry>` blocks from a GitHub `releases.atom` feed into `(tag, version, notes)`.
+    public static func parseAtomEntries(_ xml: String) -> [AtomReleaseEntry] {
+        var out: [AtomReleaseEntry] = []
+        for entry in xml.components(separatedBy: "<entry>").dropFirst() {
+            guard let tagRange = entry.range(of: "/releases/tag/") else { continue }
+            let tail = entry[tagRange.upperBound...]
+            let rawTag = tail.prefix { $0 != "\"" && $0 != "'" && $0 != "&" && $0 != "<" && !$0.isWhitespace }
+            let tag = String(rawTag).removingPercentEncoding ?? String(rawTag)
+            guard !tag.isEmpty else { continue }
+            let version = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            let notes = extractAtomContent(from: entry)
+            out.append(AtomReleaseEntry(tag: tag, version: version, notes: notes))
+        }
+        return out
+    }
+
+    private static func extractAtomContent(from entry: String) -> String {
+        guard let start = entry.range(of: "<content"),
+              let gt = entry[start.upperBound...].firstIndex(of: ">"),
+              let end = entry[gt...].range(of: "</content>") else { return "" }
+        var html = String(entry[entry.index(after: gt)..<end.lowerBound])
+        let entities = [("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&"), ("&quot;", "\""), ("&#39;", "'")]
+        for (k, v) in entities { html = html.replacingOccurrences(of: k, with: v) }
+        html = html.replacingOccurrences(of: #"(?i)</(p|li|h[1-6]|div|br\s*/?)>"#, with: "\n", options: .regularExpression)
+        html = html.replacingOccurrences(of: #"(?i)<li[^>]*>"#, with: "• ", options: .regularExpression)
+        html = html.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+        html = html.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+        return html.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func fetchAtomNotes(forTag tag: String) async -> String {
@@ -152,22 +311,7 @@ public enum Updater {
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return "" }
         let xml = String(decoding: data, as: UTF8.self)
-        for entry in xml.components(separatedBy: "<entry>").dropFirst() {
-            guard entry.contains("/releases/tag/\(tag)\"") || entry.contains("/releases/tag/\(tag)&") else { continue }
-            guard let start = entry.range(of: "<content"),
-                  let gt = entry[start.upperBound...].firstIndex(of: ">"),
-                  let end = entry[gt...].range(of: "</content>") else { continue }
-            var html = String(entry[entry.index(after: gt)..<end.lowerBound])
-            // Unescape XML entities first, then strip HTML tags cleanly
-            let entities = [("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&"), ("&quot;", "\""), ("&#39;", "'")]
-            for (k, v) in entities { html = html.replacingOccurrences(of: k, with: v) }
-            html = html.replacingOccurrences(of: #"(?i)</(p|li|h[1-6]|div|br\s*/?)>"#, with: "\n", options: .regularExpression)
-            html = html.replacingOccurrences(of: #"(?i)<li[^>]*>"#, with: "• ", options: .regularExpression)
-            html = html.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
-            html = html.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
-            return html.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return ""
+        return parseAtomEntries(xml).first { $0.tag == tag }?.notes ?? ""
     }
 
     /// Downloads, checks and stages the update, then starts the swap-and-relaunch helper.

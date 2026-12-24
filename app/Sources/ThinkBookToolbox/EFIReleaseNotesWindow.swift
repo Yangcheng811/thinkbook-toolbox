@@ -73,9 +73,8 @@ private struct EFIReleaseNotesView: View {
     }
 
     private func isLatestInChannel(_ rel: EFIRelease) -> Bool {
-        let sameChannel = allReleases.filter { $0.channel == rel.channel && !$0.isPrerelease }
-        let newest = sameChannel.max { EFIUpdater.isNewer($1.version, than: $0.version) }
-        return newest?.tag == rel.tag
+        let sameChannel = allReleases.filter { $0.channel == rel.channel }
+        return EFIUpdater.selectLatest(from: sameChannel, includeBetas: model.includeBetaEFIUpdates)?.tag == rel.tag
     }
 
     private func isInstalled(_ rel: EFIRelease) -> Bool {
@@ -128,7 +127,7 @@ private struct EFIReleaseNotesView: View {
                             .font(.largeTitle)
                             .foregroundStyle(.secondary)
                         Text("No releases loaded yet.").foregroundStyle(.secondary)
-                        Button("Check for EFI Updates", action: model.checkEFIUpdates)
+                        Button("Check for EFI Updates") { model.checkEFIUpdates() }
                     }
                     Spacer()
                 }

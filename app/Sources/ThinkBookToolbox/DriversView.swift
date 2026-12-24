@@ -8,6 +8,7 @@ final class Box<T>: @unchecked Sendable { var value: T? }
 extension Notification.Name {
     static let thinkBookEFICheckUpdated = Notification.Name("thinkBookEFICheckUpdated")
     static let thinkBookVerboseBootUpdated = Notification.Name("thinkBookVerboseBootUpdated")
+    static let thinkBookIncludeBetaEFIUpdated = Notification.Name("thinkBookIncludeBetaEFIUpdated")
 }
 
 enum EFISourceMode: String, CaseIterable, Identifiable {
@@ -47,8 +48,22 @@ final class DriversModel: ObservableObject {
     @Published var lastBackupURL: URL?
     @Published var confirmEFIUpdate = false
     @Published var verboseBoot = EFIUpdater.readVerboseBoot(efi: nil)
+    @Published var includeBetaEFIUpdates: Bool = EFIUpdater.includeBetaUpdates {
+        didSet {
+            EFIUpdater.includeBetaUpdates = includeBetaEFIUpdates
+            if !syncingBetaEFI {
+                NotificationCenter.default.post(name: .thinkBookIncludeBetaEFIUpdated, object: includeBetaEFIUpdates)
+            }
+            recomputeLatestForCurrentChannel(selectLatest: true)
+            checkEFIUpdates(force: true)
+        }
+    }
     @Published var nvdecFix = NullMothNVDECFixStatus(state: .notInstalled, configPath: NullMothConfig.defaultConfigURL.path)
     @Published var nvdecFixNote: String?
+
+    private var syncingBetaEFI = false
+    private var includeBetaEFIObserver: NSObjectProtocol?
+    private var efiCheckToken = 0
 
     // Local archive verification state
     @Published var localArchiveURL: URL?
@@ -68,6 +83,24 @@ final class DriversModel: ObservableObject {
         // Defer EFIPartition.list() (diskutil via Shell.run/waitUntilExit) out of StateObject init
         // to avoid spinning the main RunLoop re-entrantly inside SwiftUI's AttributeGraph pass.
         self.efiChannel = EFIChannel.detectedDefault(from: initialG6)
+        self.includeBetaEFIObserver = NotificationCenter.default.addObserver(
+            forName: .thinkBookIncludeBetaEFIUpdated, object: nil, queue: .main
+        ) { [weak self] note in
+            if let enabled = note.object as? Bool {
+                Task { @MainActor in
+                    guard let self, self.includeBetaEFIUpdates != enabled else { return }
+                    self.syncingBetaEFI = true
+                    self.includeBetaEFIUpdates = enabled
+                    self.syncingBetaEFI = false
+                }
+            }
+        }
+    }
+
+    deinit {
+        if let obs = includeBetaEFIObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
     }
 
     var selectedRelease: EFIRelease? {
@@ -95,43 +128,55 @@ final class DriversModel: ObservableObject {
         }
         verboseBoot = EFIUpdater.readVerboseBoot(efi: efi)
         NotificationCenter.default.post(name: .thinkBookVerboseBootUpdated, object: verboseBoot)
-        if let check = efiCheck {
-            let info = EFIUpdater.installedInfo(efi: efi)
-            let installed = (info?.channel == efiChannel) ? info?.version : nil
-            let higher = installed.map { EFIUpdater.isNewer(check.latest.version, than: $0) } ?? false
-            efiCheck = EFICheckResult(
-                latest: check.latest,
-                releases: check.releases,
-                allChannelReleases: check.allChannelReleases,
-                installedVersion: installed,
-                installedInfo: info,
-                updateAvailable: installed == nil || higher,
-                isHigherVersion: higher
-            )
-            if selectedReleaseTag == nil || !check.releases.contains(where: { $0.tag == selectedReleaseTag }) {
-                selectedReleaseTag = check.latest.tag
-            }
-            NotificationCenter.default.post(name: .thinkBookEFICheckUpdated, object: efiCheck)
+        if efiCheck != nil {
+            recomputeLatestForCurrentChannel(selectLatest: false)
         }
     }
 
-    func checkEFIUpdates() {
-        guard !checkingEFI else { return }
+    private func recomputeLatestForCurrentChannel(selectLatest: Bool) {
+        guard let check = efiCheck else { return }
+        let latest = EFIUpdater.selectLatest(from: check.releases, includeBetas: includeBetaEFIUpdates) ?? check.latest
+        let info = EFIUpdater.installedInfo(efi: efi)
+        let installed = (info?.channel == efiChannel) ? info?.version : nil
+        let higher = installed.map { EFIUpdater.isNewer(latest.version, than: $0) } ?? false
+        let updated = EFICheckResult(
+            latest: latest,
+            releases: check.releases,
+            allChannelReleases: check.allChannelReleases,
+            installedVersion: installed,
+            installedInfo: info,
+            updateAvailable: installed == nil || higher,
+            isHigherVersion: higher
+        )
+        efiCheck = updated
+        if selectLatest || selectedReleaseTag == nil || !check.releases.contains(where: { $0.tag == selectedReleaseTag }) {
+            selectedReleaseTag = latest.tag
+        }
+        NotificationCenter.default.post(name: .thinkBookEFICheckUpdated, object: updated)
+    }
+
+    func checkEFIUpdates(force: Bool = false) {
+        guard force || !checkingEFI else { return }
+        efiCheckToken += 1
+        let token = efiCheckToken
         checkingEFI = true
         efiCheckError = nil
         let channel = efiChannel
         let targetEFI = efi
+        let includeBetas = includeBetaEFIUpdates
         Task { @MainActor in
-            defer { checkingEFI = false }
+            defer { if self.efiCheckToken == token { self.checkingEFI = false } }
             do {
-                let res = try await EFIUpdater.check(channel: channel, efi: targetEFI)
+                let res = try await EFIUpdater.check(channel: channel, efi: targetEFI, includeBetas: includeBetas)
+                guard self.efiCheckToken == token else { return }
                 efiCheck = res
-                if selectedReleaseTag == nil || !res.releases.contains(where: { $0.tag == selectedReleaseTag }) {
+                if force || selectedReleaseTag == nil || !res.releases.contains(where: { $0.tag == selectedReleaseTag }) {
                     selectedReleaseTag = res.latest.tag
                 }
                 NotificationCenter.default.post(name: .thinkBookEFICheckUpdated, object: res)
                 if localArchiveURL != nil { verifySelectedLocalArchive() }
             } catch {
+                guard self.efiCheckToken == token else { return }
                 efiCheckError = "\(error)"
             }
         }
@@ -145,7 +190,7 @@ final class DriversModel: ObservableObject {
                 let filtered = all
                     .filter { $0.channel == release.channel }
                     .sorted { EFIUpdater.isNewer($0.version, than: $1.version) }
-                let latest = filtered.first { !$0.isPrerelease } ?? filtered.first ?? release
+                let latest = EFIUpdater.selectLatest(from: filtered, includeBetas: includeBetaEFIUpdates) ?? release
                 let info = EFIUpdater.installedInfo(efi: efi)
                 let installed = (info?.channel == release.channel) ? info?.version : nil
                 let higher = installed.map { EFIUpdater.isNewer(latest.version, than: $0) } ?? false
@@ -650,15 +695,25 @@ struct DriversView: View {
                 Label("OpenCore EFI & Updates", systemImage: "internaldrive")
                 Spacer()
                 if let check = model.efiCheck {
-                    if check.isHigherVersion {
-                        Label(L("%@ available", check.latest.tag), systemImage: "arrow.down.circle.fill")
-                            .foregroundStyle(.blue)
-                    } else if check.installedVersion != nil {
-                        Label("Up to date", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                    } else if let other = check.installedInfo, other.channel != model.efiChannel {
-                        Label(L("Installed: %@", other.channel.title), systemImage: "info.circle")
-                            .foregroundStyle(.blue)
+                    HStack(spacing: 6) {
+                        if check.isHigherVersion {
+                            Label(L("%@ available", check.latest.tag), systemImage: "arrow.down.circle.fill")
+                                .foregroundStyle(.blue)
+                        } else if check.installedVersion != nil {
+                            Label("Up to date", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                        } else if let other = check.installedInfo, other.channel != model.efiChannel {
+                            Label(L("Installed: %@", other.channel.title), systemImage: "info.circle")
+                                .foregroundStyle(.blue)
+                        }
+                        if check.latest.isPrerelease && (check.isHigherVersion || check.installedVersion != nil) {
+                            Text("Beta")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.orange.opacity(0.16), in: Capsule())
+                        }
                     }
                 }
             }
@@ -681,7 +736,12 @@ struct DriversView: View {
             model.efiCheck = nil
             model.selectedReleaseTag = nil
             model.efiCheckError = nil
-            model.checkEFIUpdates()
+            model.checkEFIUpdates(force: true)
+        }
+
+        Toggle(isOn: $model.includeBetaEFIUpdates) {
+            Text("Receive beta EFI updates")
+            Text("Include pre-release beta EFI versions when checking for updates")
         }
 
         LabeledContent("Installed EFI") {
@@ -725,21 +785,31 @@ struct DriversView: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.trailing)
             } else if let check = model.efiCheck {
-                if check.isHigherVersion {
-                    Label(L("New version %@ available", check.latest.tag), systemImage: "arrow.down.circle.fill")
-                        .foregroundStyle(.blue)
-                } else if check.installedVersion != nil {
-                    Label(L("Up to date (%@)", check.latest.tag), systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                } else if let other = check.installedInfo, other.channel != model.efiChannel {
-                    Label(L("Current EFI is %@ (v%@) — not on this branch", other.channel.title, other.version),
-                          systemImage: "arrow.left.arrow.right.circle")
-                        .foregroundStyle(.orange)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.trailing)
-                } else {
-                    Label(L("Latest release: %@", check.latest.tag), systemImage: "info.circle")
-                        .foregroundStyle(.blue)
+                HStack(spacing: 6) {
+                    if check.isHigherVersion {
+                        Label(L("New version %@ available", check.latest.tag), systemImage: "arrow.down.circle.fill")
+                            .foregroundStyle(.blue)
+                    } else if check.installedVersion != nil {
+                        Label(L("Up to date (%@)", check.latest.tag), systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    } else if let other = check.installedInfo, other.channel != model.efiChannel {
+                        Label(L("Current EFI is %@ (v%@) — not on this branch", other.channel.title, other.version),
+                              systemImage: "arrow.left.arrow.right.circle")
+                            .foregroundStyle(.orange)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.trailing)
+                    } else {
+                        Label(L("Latest release: %@", check.latest.tag), systemImage: "info.circle")
+                            .foregroundStyle(.blue)
+                    }
+                    if check.latest.isPrerelease && (check.isHigherVersion || check.installedVersion != nil || check.installedInfo == nil) {
+                        Text("Beta")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.orange.opacity(0.16), in: Capsule())
+                    }
                 }
             } else {
                 Text("Click Check for EFI Updates").foregroundStyle(.secondary)
@@ -781,7 +851,7 @@ struct DriversView: View {
                     Button("Open Backup", action: model.openBackupsFolder)
                 }
                 Spacer()
-                Button("Check for EFI Updates", action: model.checkEFIUpdates)
+                Button("Check for EFI Updates") { model.checkEFIUpdates() }
                     .disabled(model.checkingEFI)
                 if let rel = model.selectedRelease {
                     let installed = model.efiCheck?.installedVersion

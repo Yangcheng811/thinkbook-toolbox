@@ -35,7 +35,17 @@ struct UpdateView: View {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 64, height: 64)
                 VStack(alignment: .leading, spacing: 4) {
                     if let u = model.update {
-                        Text("ThinkBook 16p G6 Toolbox \(u.version) is available").font(.headline)
+                        HStack(spacing: 6) {
+                            Text("ThinkBook 16p G6 Toolbox \(u.version) is available").font(.headline)
+                            if u.isPrerelease {
+                                Text("Beta")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.orange)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(Color.orange.opacity(0.16), in: Capsule())
+                            }
+                        }
                         Text("You have \(Updater.currentVersion). The update is downloaded from GitHub and installed in place; the app restarts.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else {

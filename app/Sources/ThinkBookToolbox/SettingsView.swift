@@ -41,6 +41,10 @@ struct GeneralSettings: View {
             }
             Section {
                 Toggle("Automatically check for app updates", isOn: $model.autoCheckAppUpdates)
+                Toggle(isOn: $model.includeBetaAppUpdates) {
+                    Text("Receive beta updates")
+                    Text("Include pre-release beta builds when checking for app updates")
+                }
                 LabeledContent("Version") {
                     Text(verbatim: Updater.currentVersion).monospacedDigit()
                 }
@@ -56,6 +60,10 @@ struct GeneralSettings: View {
             if model.isG6ADR {
                 Section {
                     Toggle("Automatically check for EFI updates", isOn: $model.autoCheckEFIUpdates)
+                    Toggle(isOn: $model.includeBetaEFIUpdates) {
+                        Text("Receive beta EFI updates")
+                        Text("Include pre-release beta EFI versions when checking for updates")
+                    }
                     Toggle(isOn: Binding(
                         get: { model.verboseBoot.enabled },
                         set: { model.setVerboseBoot($0) }
@@ -74,14 +82,24 @@ struct GeneralSettings: View {
                                 Text("Checking…").foregroundStyle(.secondary)
                             }
                         } else if let check = model.efiCheck {
-                            if check.isHigherVersion {
-                                Label(L("%@ available", check.latest.tag), systemImage: "arrow.down.circle.fill")
-                                    .foregroundStyle(.blue)
-                            } else if let cur = check.installedVersion {
-                                Label(L("Up to date (v%@)", cur), systemImage: "checkmark.circle.fill")
-                                    .foregroundStyle(.green)
-                            } else {
-                                Text(L("Latest: %@", check.latest.tag)).foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                if check.isHigherVersion {
+                                    Label(L("%@ available", check.latest.tag), systemImage: "arrow.down.circle.fill")
+                                        .foregroundStyle(.blue)
+                                } else if let cur = check.installedVersion {
+                                    Label(L("Up to date (v%@)", cur), systemImage: "checkmark.circle.fill")
+                                        .foregroundStyle(.green)
+                                } else {
+                                    Text(L("Latest: %@", check.latest.tag)).foregroundStyle(.secondary)
+                                }
+                                if check.latest.isPrerelease {
+                                    Text("Beta")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.orange)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Color.orange.opacity(0.16), in: Capsule())
+                                }
                             }
                         } else if let err = model.efiCheckError {
                             Text(err).font(.caption).foregroundStyle(.orange).lineLimit(1)
