@@ -8,6 +8,13 @@
 
 A native macOS menu-bar replacement for Lenovo Vantage on the **ThinkBook 16p 2025 G6 ADR (`21U0`, AMD Ryzen 9 8945HX)** and **ThinkBook 16p G4 IRH (`21J8`)** running macOS via OpenCore.
 
+> [!TIP]
+> **Looking for how to install macOS on ThinkBook 16p G6?**
+>
+> This repository is the post-install companion control center app. For the **complete OpenCore EFI (RTX 5060 Discrete-Direct & Radeon 610M Hybrid Dual-GPU branches, MT7925 Wi-Fi 7 / 5 GHz Instant Hotspot / AirDrop) and full step-by-step macOS 26 Tahoe installation guide** for ThinkBook 16p 2025 (G6 ADR · `21U0`), visit the main project repository:
+>
+> 👉 **[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)** (Latest Stable: Discrete-Direct [`v1.2.4`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.2.4) | Hybrid Dual-GPU [`v1.0.4-igpu`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.0.4-igpu))
+
 > [!NOTE]
 > **ThinkBook 16p 2025 G6 ADR (`21U0`) Edition (`v3.1.3.1`)**:
 > - **Fixed in `v3.1.3.1`**: Split App Updates and OpenCore EFI Updates out of General into a dedicated 5th **Updates** tab (`General | Keyboard | Display | Battery | Updates`) and placed version/status readouts inline with their Check buttons, eliminating vertical overflow behind the macOS Dock.

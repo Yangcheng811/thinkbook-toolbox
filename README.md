@@ -8,6 +8,13 @@
 
 适用于 **ThinkBook 16p 2025 G6 ADR (`21U0`, AMD Ryzen 9 8945HX)** 与 **ThinkBook 16p G4 IRH (`21J8`)** 的 macOS 版 Lenovo Vantage 原生替代工具，常驻菜单栏，采用 macOS 液态玻璃原生界面。
 
+> [!TIP]
+> **您是否在找 ThinkBook 16p G6 安装 macOS 的方法？**
+>
+> 本仓库是进入 macOS 后使用的配套控制中心工具。如需 **ThinkBook 16p 2025 (G6 ADR · `21U0`) 完整 OpenCore EFI（支持 RTX 5060 独显直连 / Radeon 610M 核显双卡、MT7925 Wi-Fi 7 & 5 GHz 热点 & 隔空投送）与从零安装 macOS 26 Tahoe 详细教程**，请前往主项目仓库：
+>
+> 👉 **[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)**（最新正式版：独显直连 [`v1.2.4`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.2.4) ｜ 核显双卡 [`v1.0.4-igpu`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.0.4-igpu)）
+
 > [!NOTE]
 > **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.3.1`）**：
 > - **`v3.1.3.1` 修复**：将设置窗口中的「应用更新」与「OpenCore EFI 更新」拆至独立的第 5 个 **「更新」** 标签页（`通用 | 键盘 | 显示 | 电池 | 更新`），并合并版本号/状态与检查按钮为同行紧凑排版，彻底解决设置页过长被 Dock 遮挡的问题。
