@@ -9,8 +9,9 @@
 适用于 **ThinkBook 16p 2025 G6 ADR (`21U0`, AMD Ryzen 9 8945HX)** 与 **ThinkBook 16p G4 IRH (`21J8`)** 的 macOS 版 Lenovo Vantage 原生替代工具，常驻菜单栏，采用 macOS 液态玻璃原生界面。
 
 > [!NOTE]
-> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.3`）**：
-> - **`v3.1.3` 新特性**：新增 **App 与 OpenCore EFI 双通道「接收 Beta 版本更新」开关**（默认关闭；设置页与「驱动」页双向同步，切换即时刷新，支持 GitHub `prerelease` 与无 API 限流 Atom 回退，自动过滤 `isDeprecated` 废弃版并展示 `Beta` 徽章）；新增 `tbctl efi-check [discrete|hybrid] [--beta|--stable]`；修复混合分支 `-igpu-beta` 版本号比较逻辑。
+> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.3.1`）**：
+> - **`v3.1.3.1` 修复**：将设置窗口中的「应用更新」与「OpenCore EFI 更新」拆至独立的第 5 个 **「更新」** 标签页（`通用 | 键盘 | 显示 | 电池 | 更新`），并合并版本号/状态与检查按钮为同行紧凑排版，彻底解决设置页过长被 Dock 遮挡的问题。
+> - **`v3.1.3` 特性**：新增 **App 与 OpenCore EFI 双通道「接收 Beta 版本更新」开关**（默认关闭；设置页与「驱动」页双向同步，切换即时刷新，支持 GitHub `prerelease` 与无 API 限流 Atom 回退，自动过滤 `isDeprecated` 废弃版并展示 `Beta` 徽章）；新增 `tbctl efi-check [discrete|hybrid] [--beta|--stable]`；修复混合分支 `-igpu-beta` 版本号比较逻辑。
 > - **`v3.1.2` 特性**：全应用正式更名为 **`ThinkBook 16p G6 Toolbox`**（保持 `CFBundleIdentifier = local.thinkbook.Toolbox` 与安装包名不变）；「驱动」页显卡分区内置 **NullMoth RTX 5060 在线视频绿屏修复（`nvrm610.conf`）五态检测 + 原子提权一键修复/还原开关**（含自动备份、旧 `NVMTL_NVENCVT` 清理、`VTDecoderXPCService` 重启与 `tbctl nvdec-fix`）。
 > - 完整包含上游 `v2.1.0-beta.3` 特性：**`ThinkBookVPC.kext 1.5.0`**（只读 ACPI `CPUT`/`GPUT`/`FANS`/`FA2S` + `VPCMailbox` 事件位图，**G6 ADR 开箱支持 `Fn + Q` 循环切换性能模式**）、**出厂 X-Rite 色彩校准自动导入**（`设置 → 显示` / `tbctl color`）、**10 分钟温度与风扇历史曲线**、**性能模式随充电器自动切换**、**充电器功率检测**，以及 **macOS 26 快捷指令与控制中心控制项**。
 > - 完整保留 **G6 ADR 专属驱动状态页**、**OpenCore EFI 在线/本地严格 SHA-256 自动更新器**、**全部历史版本独立更新日志窗口** 与 **OpenCore `-v` 啰嗦模式一键开关**（在 G4 IRH 上自动回退显示原版 G4 声卡/麦克风界面）。
