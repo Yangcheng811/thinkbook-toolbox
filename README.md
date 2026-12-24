@@ -1,6 +1,6 @@
 <img width="1280" height="640" alt="GitHub Banner" src="https://github.com/user-attachments/assets/bcf324bd-c78b-4aec-a52d-3f3de5ef2cd7" />
 
-# ThinkBook Toolbox for macOS
+# ThinkBook 16p G6 Toolbox for macOS
 
 [English](README.en.md) | **简体中文**
 
@@ -9,8 +9,9 @@
 适用于 **ThinkBook 16p 2025 G6 ADR (`21U0`, AMD Ryzen 9 8945HX)** 与 **ThinkBook 16p G4 IRH (`21J8`)** 的 macOS 版 Lenovo Vantage 原生替代工具，常驻菜单栏，采用 macOS 液态玻璃原生界面。
 
 > [!NOTE]
-> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.1`）**：
-> - 已同步合并上游 `v2.1.0-beta.3` 全部新特性：**`ThinkBookVPC.kext 1.5.0`**（只读 ACPI `CPUT`/`GPUT`/`FANS`/`FA2S` + `VPCMailbox` 事件位图，**G6 ADR 开箱支持 `Fn + Q` 循环切换性能模式**）、**出厂 X-Rite 色彩校准自动导入**（`设置 → 显示` / `tbctl color`）、**10 分钟温度与风扇历史曲线**、**性能模式随充电器自动切换**、**充电器功率检测**，以及 **macOS 26 快捷指令与控制中心控制项**。
+> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.2`）**：
+> - **`v3.1.2` 新特性**：全应用正式更名为 **`ThinkBook 16p G6 Toolbox`**（保持 `CFBundleIdentifier = local.thinkbook.Toolbox` 与安装包名不变，无缝继承原有设置与权限）；「驱动」页显卡分区新增 **NullMoth RTX 5060 在线视频绿屏修复（`nvrm610.conf`）五态检测 + 原子提权一键修复/还原开关**（含自动备份、旧 `NVMTL_NVENCVT` 清理、自动重启 `VTDecoderXPCService` 与 `tbctl nvdec-fix` 命令）；修复 macOS 26 下 `DriversView` 初始化偶发崩溃。
+> - 完整包含上游 `v2.1.0-beta.3` 特性：**`ThinkBookVPC.kext 1.5.0`**（只读 ACPI `CPUT`/`GPUT`/`FANS`/`FA2S` + `VPCMailbox` 事件位图，**G6 ADR 开箱支持 `Fn + Q` 循环切换性能模式**）、**出厂 X-Rite 色彩校准自动导入**（`设置 → 显示` / `tbctl color`）、**10 分钟温度与风扇历史曲线**、**性能模式随充电器自动切换**、**充电器功率检测**，以及 **macOS 26 快捷指令与控制中心控制项**。
 > - 完整保留 **G6 ADR 专属驱动状态页**、**OpenCore EFI 在线/本地严格 SHA-256 自动更新器**、**全部历史版本独立更新日志窗口** 与 **OpenCore `-v` 啰嗦模式一键开关**（在 G4 IRH 上自动回退显示原版 G4 声卡/麦克风界面）。
 > - 本适配与定制功能由 **Gemini 反重力（Google Antigravity）** 协助完成，配套 EFI 仓库：[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)。
 
