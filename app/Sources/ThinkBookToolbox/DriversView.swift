@@ -47,6 +47,8 @@ final class DriversModel: ObservableObject {
     @Published var lastBackupURL: URL?
     @Published var confirmEFIUpdate = false
     @Published var verboseBoot = EFIUpdater.readVerboseBoot(efi: nil)
+    @Published var nvdecFix = NullMothNVDECFixStatus(state: .notInstalled, configPath: NullMothConfig.defaultConfigURL.path)
+    @Published var nvdecFixNote: String?
 
     // Local archive verification state
     @Published var localArchiveURL: URL?
@@ -57,15 +59,15 @@ final class DriversModel: ObservableObject {
     @Published var localVerifyError: String?
     @Published var confirmLocalInstall = false
 
+    private var didLoadInitialEFI = false
+
     init() {
         let initialG6 = G6ADRDriversStatus.read()
-        let initialEFIs = EFIPartition.list()
         self.g6 = initialG6
-        self.efis = initialEFIs
-        self.selectedEFI = initialEFIs.first?.device
-        self.efiChannel = EFIUpdater.installedInfo(efi: initialEFIs.first)?.channel
-            ?? EFIChannel.detectedDefault(from: initialG6)
-        self.verboseBoot = EFIUpdater.readVerboseBoot(efi: initialEFIs.first)
+        self.nvdecFix = initialG6.nvdecFix
+        // Defer EFIPartition.list() (diskutil via Shell.run/waitUntilExit) out of StateObject init
+        // to avoid spinning the main RunLoop re-entrantly inside SwiftUI's AttributeGraph pass.
+        self.efiChannel = EFIChannel.detectedDefault(from: initialG6)
     }
 
     var selectedRelease: EFIRelease? {
@@ -78,9 +80,16 @@ final class DriversModel: ObservableObject {
 
     func refresh() {
         g6 = G6ADRDriversStatus.read()
+        nvdecFix = g6.nvdecFix
         speakers = SpeakerStatus.read()
         mic = MicStatus.read()
         efis = EFIPartition.list()
+        if !didLoadInitialEFI, !efis.isEmpty {
+            didLoadInitialEFI = true
+            if let ch = EFIUpdater.installedInfo(efi: efis.first)?.channel {
+                efiChannel = ch
+            }
+        }
         if selectedEFI == nil || !efis.contains(where: { $0.device == selectedEFI }) {
             selectedEFI = efis.first?.device
         }
@@ -257,6 +266,24 @@ final class DriversModel: ObservableObject {
         let title = enabled ? L("Enable verbose boot (-v)") : L("Disable verbose boot (-v)")
         perform(title) { log in
             try EFIUpdater.setVerboseBoot(enabled, on: targetEFI, log: log)
+        }
+    }
+
+    func setNVDECFix(_ enabled: Bool) {
+        nvdecFixNote = nil
+        let title = enabled
+            ? L("Enable RTX 5060 video green-screen fix")
+            : L("Restore default nvrm610.conf settings")
+        let resultBox = Box<NullMothNVDECFixStatus>()
+        perform(title) { log in
+            resultBox.value = try NullMothConfig.setNVDECFix(enabled, log: log)
+        } then: { [weak self] in
+            if let status = resultBox.value {
+                self?.nvdecFix = status
+            }
+            self?.nvdecFixNote = enabled
+                ? L("Fix enabled — press Cmd+Q to restart your browser (disables NVDEC only; keeps Metal, 240 Hz & NVENC).")
+                : L("Restored default nvrm610.conf — press Cmd+Q to restart your browser.")
         }
     }
 
@@ -469,11 +496,67 @@ struct DriversView: View {
     private var g6GraphicsSection: some View {
         Section {
             checks(model.g6.graphicsChecks)
+            nvdecFixRow
         } header: {
             header("Graphics", "display", working: model.g6.graphicsWorking)
         } footer: {
             Text("Discrete-Direct mode drives RTX 5060 via NullMoth (main EFI branch). Hybrid Dual-GPU mode additionally loads RembrandtGfx for Radeon 610M (igpu-610m-rembrandtgfx branch).")
                 .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var nvdecFixRow: some View {
+        switch model.nvdecFix.state {
+        case .notInstalled:
+            if model.g6.kexts["com.nullmoth.NVRM"] != nil {
+                LabeledContent {
+                    Text(L("NullMoth config not found")).foregroundStyle(.secondary)
+                } label: {
+                    Label {
+                        Text("RTX 5060 video green-screen fix")
+                    } icon: {
+                        Image(systemName: "info.circle").foregroundStyle(.blue)
+                    }
+                }
+            }
+        case .fixed, .legacyWorkaround, .unfixed:
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(isOn: Binding(
+                    get: { model.nvdecFix.isFixed },
+                    set: { model.setNVDECFix($0) }
+                )) {
+                    HStack(spacing: 6) {
+                        Image(systemName: model.nvdecFix.isFixed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(model.nvdecFix.isFixed ? .green : .orange)
+                        Text("RTX 5060 video green-screen fix")
+                        Text(model.nvdecFix.badgeText)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(model.nvdecFix.isFixed ? .green : .orange)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background((model.nvdecFix.isFixed ? Color.green : Color.orange).opacity(0.14),
+                                        in: Capsule())
+                    }
+                    Text(model.nvdecFix.subtitle)
+                        .foregroundStyle(.secondary)
+                }
+                if let note = model.nvdecFixNote {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        case .unreadable(let msg):
+            LabeledContent {
+                Text(msg).foregroundStyle(.orange).lineLimit(2).multilineTextAlignment(.trailing)
+            } label: {
+                Label {
+                    Text("RTX 5060 video green-screen fix")
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+            }
         }
     }
 

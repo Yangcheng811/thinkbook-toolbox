@@ -32,7 +32,7 @@ public enum UpdateError: Error, CustomStringConvertible {
         case .noAsset: return L("The latest release has no DMG to install.")
         case .hashMismatch: return L("The download is damaged (SHA-256 mismatch). Nothing was installed.")
         case .badApp(let why): return L("The downloaded app failed a check (%@). Nothing was installed.", why)
-        case .cannotWrite(let path): return L("Can't replace the app in %@. Move ThinkBook Toolbox to Applications, or update it from the DMG by hand.", path)
+        case .cannotWrite(let path): return L("Can't replace the app in %@. Move ThinkBook 16p G6 Toolbox to Applications, or update it from the DMG by hand.", path)
         }
     }
 }
@@ -228,7 +228,7 @@ public enum Updater {
         let script = work.appendingPathComponent("swap.sh")
         try """
         #!/bin/sh
-        # Waits for ThinkBook Toolbox (pid $1) to quit, swaps in the staged copy, relaunches it.
+        # Waits for ThinkBook 16p G6 Toolbox (pid $1) to quit, swaps in the staged copy, relaunches it.
         while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
         TRASH="$HOME/.Trash/ThinkBookToolbox-old-$(date +%Y%m%d-%H%M%S).app"
         mv "$2" "$TRASH" && mv "$3" "$2" || { mv "$TRASH" "$2" 2>/dev/null; open "$2"; exit 1; }

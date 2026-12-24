@@ -98,11 +98,12 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 	<key>CFBundleExecutable</key><string>ThinkBookToolbox</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleIconName</key><string>AppIcon</string>
+	<key>CFBundleDisplayName</key><string>ThinkBook 16p G6 Toolbox</string>
 	<key>CFBundleIdentifier</key><string>local.thinkbook.Toolbox</string>
-	<key>CFBundleName</key><string>ThinkBook Toolbox</string>
+	<key>CFBundleName</key><string>ThinkBook 16p G6 Toolbox</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>3.1.1</string>
-	<key>CFBundleVersion</key><string>24</string>
+	<key>CFBundleShortVersionString</key><string>3.1.2</string>
+	<key>CFBundleVersion</key><string>25</string>
 	<key>NSAudioCaptureUsageDescription</key><string>Speaker tuning passes system audio through the ThinkBook speaker EQ before it reaches the built-in speakers. Nothing is recorded or saved.</string>
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>LSUIElement</key><true/>
@@ -133,7 +134,7 @@ cat > "$APPEX/Contents/Info.plist" <<PLIST
 <dict>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
-	<key>CFBundleDisplayName</key><string>ThinkBook Toolbox</string>
+	<key>CFBundleDisplayName</key><string>ThinkBook 16p G6 Toolbox</string>
 	<key>CFBundleExecutable</key><string>ThinkBookWidget</string>
 	<key>CFBundleIdentifier</key><string>local.thinkbook.Toolbox.Widget</string>
 	<key>CFBundleName</key><string>ThinkBookWidget</string>

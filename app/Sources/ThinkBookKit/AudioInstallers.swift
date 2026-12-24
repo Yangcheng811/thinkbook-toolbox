@@ -45,7 +45,7 @@ func timestamp() -> String {
 public func mountEFI(_ device: String, log: @escaping Log) throws {
     guard device.range(of: #"^disk\d+s\d+$"#, options: .regularExpression) != nil else { throw ShellError("Bad device") }
     try Shell.runAsAdmin(script: "/usr/sbin/diskutil mount \"$1\"", arguments: [device],
-                         prompt: "ThinkBook Toolbox needs to mount the EFI partition \(device).", onLine: log)
+                         prompt: "ThinkBook 16p G6 Toolbox needs to mount the EFI partition \(device).", onLine: log)
 }
 
 // MARK: - Speakers

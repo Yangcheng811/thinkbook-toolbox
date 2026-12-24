@@ -932,7 +932,7 @@ public enum EFIUpdater {
             try Shell.runAsAdmin(
                 script: configSwapScript,
                 arguments: [cfgURL.path, stagedCfg.path, originalHash],
-                prompt: "ThinkBook Toolbox needs administrator access to update boot-args in EFI/OC/config.plist.",
+                prompt: "ThinkBook 16p G6 Toolbox needs administrator access to update boot-args in EFI/OC/config.plist.",
                 onLine: log
             )
         }
@@ -1192,7 +1192,7 @@ public enum EFIUpdater {
             try Shell.runAsAdmin(
                 script: atomicSwapScript,
                 arguments: [mount, stageEFI.path, originalHash],
-                prompt: "ThinkBook Toolbox needs administrator access to update OpenCore EFI on \(efi.device).",
+                prompt: "ThinkBook 16p G6 Toolbox needs administrator access to update OpenCore EFI on \(efi.device).",
                 onLine: log
             )
         }

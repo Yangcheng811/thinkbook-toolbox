@@ -147,7 +147,7 @@ final class StatusBarPanelController: NSObject, NSWindowDelegate {
     private func updateStatusIcon(mode: PerformanceMode?) {
         guard let button = statusItem.button else { return }
         let symbol = mode?.symbol ?? "laptopcomputer"
-        let desc = mode.map { "ThinkBook Toolbox, " + $0.title } ?? "ThinkBook Toolbox"
+        let desc = mode.map { "ThinkBook 16p G6 Toolbox, " + $0.title } ?? "ThinkBook 16p G6 Toolbox"
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: desc)
         image?.isTemplate = true
         button.image = image

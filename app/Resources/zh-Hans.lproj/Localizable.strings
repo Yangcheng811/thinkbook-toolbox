@@ -529,3 +529,37 @@
 "Reinstall" = "重新安装";
 "Use Factory Calibration" = "使用出厂校准";
 "Display" = "显示";
+
+/* ThinkBook 16p G6 Toolbox rebrand */
+"ThinkBook 16p G6 Toolbox" = "ThinkBook 16p G6 Toolbox";
+"Open ThinkBook 16p G6 Toolbox to start the widget." = "打开 ThinkBook 16p G6 Toolbox 以启用此小组件。";
+"Can't replace the app in %@. Move ThinkBook 16p G6 Toolbox to Applications, or update it from the DMG by hand." = "无法替换 %@ 中的应用。请将 ThinkBook 16p G6 Toolbox 移到“应用程序”文件夹，或手动用 DMG 更新。";
+"ThinkBook 16p G6 Toolbox is up to date." = "ThinkBook 16p G6 Toolbox 已是最新版本。";
+"ThinkBook 16p G6 Toolbox %@ is available" = "ThinkBook 16p G6 Toolbox %@ 现已推出";
+
+/* RTX 5060 video green-screen fix (NullMoth nvrm610.conf) */
+"RTX 5060 video green-screen fix" = "RTX 5060 视频绿屏修复";
+"Not detected" = "未检测到";
+"Fixed" = "已修复";
+"Needs update" = "待更新";
+"Unfixed" = "未修复";
+"Unreadable" = "无法读取";
+"NullMoth config not found" = "未检测到 NullMoth 配置";
+"NullMoth nvrm610.conf not found" = "未检测到 NullMoth nvrm610.conf";
+"NullMoth nvrm610.conf not found at %@" = "在 %@ 未找到 NullMoth nvrm610.conf";
+"NVMTL_NO_NVDEC=1 & NVMTL_NO_NVDEC_HEVC=1 active in nvrm610.conf (disables NVDEC only; keeps Metal, 240 Hz & NVENC)." = "已在 nvrm610.conf 开启 NVMTL_NO_NVDEC=1 与 NVMTL_NO_NVDEC_HEVC=1（仅禁用 NVDEC 解码，保留 Metal / 240 Hz / NVENC）。";
+"Legacy %@ detected (can cause intermittent black screens). Turn on to replace it with NVMTL_NO_NVDEC=1 & NVMTL_NO_NVDEC_HEVC=1." = "检测到旧参数 %@（可能导致间歇黑屏）。开启开关可将其替换为 NVMTL_NO_NVDEC=1 与 NVMTL_NO_NVDEC_HEVC=1。";
+"Recommended on RTX 5060 to fix Chrome video green screens (writes NVMTL_NO_NVDEC=1 & NVMTL_NO_NVDEC_HEVC=1 to nvrm610.conf)." = "建议 RTX 5060 开启以修复 Chrome 在线视频绿屏（向 nvrm610.conf 写入 NVMTL_NO_NVDEC=1 与 NVMTL_NO_NVDEC_HEVC=1）。";
+"Legacy %@ detected (update recommended)" = "检测到旧参数 %@（建议更新为新方案）";
+"Not applied (recommended on RTX 5060)" = "未修复（建议 RTX 5060 开启）";
+"Enable RTX 5060 video green-screen fix" = "开启 RTX 5060 视频绿屏修复";
+"Restore default nvrm610.conf settings" = "还原 nvrm610.conf 默认解码设置";
+"Fix enabled — press Cmd+Q to restart your browser (disables NVDEC only; keeps Metal, 240 Hz & NVENC)." = "已开启修复 — 请按 Cmd+Q 重启浏览器生效（仅禁用 NVDEC 解码，保留 Metal / 240 Hz / NVENC）。";
+"Restored default nvrm610.conf — press Cmd+Q to restart your browser." = "已还原默认配置 — 请按 Cmd+Q 重启浏览器生效。";
+"Refusing to modify symlink %@." = "拒绝修改符号链接 %@。";
+"Could not decode %@ as UTF-8." = "无法按 UTF-8 解码 %@。";
+"RTX 5060 video green-screen fix is already enabled in nvrm610.conf." = "nvrm610.conf 中已开启 RTX 5060 视频绿屏修复。";
+"RTX 5060 video green-screen fix is already disabled in nvrm610.conf." = "nvrm610.conf 中已关闭 RTX 5060 视频绿屏修复。";
+"Backed up nvrm610.conf to %@" = "已将 nvrm610.conf 备份至 %@";
+"Enabled RTX 5060 video green-screen fix in nvrm610.conf. Press Cmd+Q to restart your browser." = "已在 nvrm610.conf 开启 RTX 5060 视频绿屏修复，请按 Cmd+Q 重启浏览器生效。";
+"Restored default nvrm610.conf settings. Press Cmd+Q to restart your browser." = "已还原 nvrm610.conf 默认设置，请按 Cmd+Q 重启浏览器生效。";

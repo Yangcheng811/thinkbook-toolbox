@@ -196,7 +196,7 @@ struct ToolboxContent: View {
 
     private var header: some View {
         HStack {
-            Text("ThinkBook Toolbox").font(.headline)
+            Text("ThinkBook 16p G6 Toolbox").font(.headline)
             Spacer()
             // A waiting update opens the Software Update dialog; otherwise just the version
             // (checking by hand is "Check for Updates…" in Settings).

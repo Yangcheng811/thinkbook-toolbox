@@ -61,6 +61,7 @@ public struct G6ADRDriversStatus: Sendable {
     public var ecGpuField: String?
     public var ecFan1Field: String?
     public var ecFan2Field: String?
+    public var nvdecFix = NullMothNVDECFixStatus(state: .notInstalled, configPath: NullMothConfig.defaultConfigURL.path)
 
     // Project URLs
     public static let efiRepoURL = URL(string: "https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases")!
@@ -170,6 +171,7 @@ public struct G6ADRDriversStatus: Sendable {
             || s.kexts["org.watchthelight.WTLWireless"] != nil
             || s.kexts["com.hkvm.RembrandtGfx"] != nil
         s.isG6ADR = s.codecSubsystem != Self.g4CodecSubsystem && hasG6Fingerprint
+        s.nvdecFix = NullMothNVDECFixStatus.read()
 
         return s
     }
@@ -475,6 +477,17 @@ public struct G6ADRDriversStatus: Sendable {
             }
         }
         section("Graphics", graphicsChecks)
+        if nvdecFix.isInstalled {
+            let icon: String
+            switch nvdecFix.state {
+            case .fixed: icon = "✅"
+            case .legacyWorkaround, .unfixed, .unreadable: icon = "⚠️"
+            case .notInstalled: icon = "ℹ️"
+            }
+            lines.append("- \(icon) **RTX 5060 video green-screen fix (nvrm610.conf)**: \(nvdecFix.summaryLine)")
+        } else if kexts["com.nullmoth.NVRM"] != nil {
+            lines.append("- ℹ️ **NullMoth nvrm610.conf**: \(nvdecFix.summaryLine)")
+        }
         section("Wi-Fi 7, Bluetooth & AirDrop", wirelessChecks)
         section("Audio", audioChecks)
         section("Platform, EC & Input", platformChecks)
