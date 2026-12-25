@@ -13,7 +13,7 @@ A native macOS menu-bar replacement for Lenovo Vantage on the **ThinkBook 16p 20
 >
 > This repository is the post-install companion control center app. For the **complete OpenCore EFI (RTX 5060 Discrete-Direct & Radeon 610M Hybrid Dual-GPU branches, MT7925 Wi-Fi 7 / 5 GHz Instant Hotspot / AirDrop) and full step-by-step macOS 26 Tahoe installation guide** for ThinkBook 16p 2025 (G6 ADR · `21U0`), visit the main project repository:
 >
-> 👉 **[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)** (Latest Stable: Discrete-Direct [`v1.2.5`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.2.5) | Hybrid Dual-GPU [`v1.0.5-igpu`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.0.5-igpu))
+> 👉 **[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)** (Latest Stable: Discrete-Direct [`v1.2.5.1`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.2.5.1) | Hybrid Dual-GPU [`v1.0.5.1-igpu`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.0.5.1-igpu))
 
 > [!NOTE]
 > **ThinkBook 16p 2025 G6 ADR (`21U0`) Edition (`v3.1.3.1`)**:
