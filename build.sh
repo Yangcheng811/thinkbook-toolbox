@@ -87,6 +87,10 @@ intents_metadata ThinkBookToolbox 13.0 "$RES" -I "$BIN/Modules" -Xcc -fmodule-ma
   -Xcc -I -Xcc "$PWD/app/Sources/CSpeakerDSP/include" -- app/Sources/ThinkBookToolbox/*.swift
 # Localisations (en, zh-Hans): Localizable.strings + InfoPlist.strings
 cp -R app/Resources/*.lproj "$RES/"
+# Bundled OpenCore themes (e.g. TachibanaSherry, independently licensed under GPL-3.0)
+if [ -d assets/Themes ]; then
+  cp -R assets/Themes "$RES/Themes"
+fi
 cp "$BIN/tbctl" dist/
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -102,8 +106,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 	<key>CFBundleIdentifier</key><string>local.thinkbook.Toolbox</string>
 	<key>CFBundleName</key><string>ThinkBook 16p G6 Toolbox</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>3.1.3.1</string>
-	<key>CFBundleVersion</key><string>27</string>
+	<key>CFBundleShortVersionString</key><string>3.1.4</string>
+	<key>CFBundleVersion</key><string>28</string>
 	<key>NSAudioCaptureUsageDescription</key><string>Speaker tuning passes system audio through the ThinkBook speaker EQ before it reaches the built-in speakers. Nothing is recorded or saved.</string>
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>LSUIElement</key><true/>

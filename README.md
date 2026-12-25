@@ -278,7 +278,13 @@ bash make-dmg.sh    # 打包输出 dist/ThinkBookToolbox-<版本>.dmg 与 .sha25
 
 - **[@pandariayu](https://github.com/pandariayu)** — `thinkbook-toolbox` 原作者（ThinkBook 16p G4 IRH 原生控制中心与 `ThinkBookVPC.kext` 架构）
 - **[@Yangcheng811](https://github.com/Yangcheng811)** — ThinkBook 16p 2025 G6 ADR (`21U0`) 适配维护与实机验证
-- **Google Antigravity（Gemini 反重力）** — 协作完成 G6 ADR AMD EC0 适配、专属驱动监控页、OpenCore EFI 自动更新器、`-v` 开关与中英双语文档
+- **Google Antigravity（Gemini 反重力）** — 协作完成 G6 ADR AMD EC0 适配、专属驱动监控页、OpenCore EFI 自动更新器、`-v` 开关、开机引导主题管理与中英双语文档
+
+### 内置主题许可说明（GPL-3.0）
+
+应用内打包的 OpenCore 开机引导主题 **`TachibanaSherry`（橘雪莉）**（位于 `assets/Themes/TachibanaSherry/` 及应用包 `Contents/Resources/Themes/TachibanaSherry/`，独立仓库 [Yangcheng811/Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)）作为独立资源目录随应用分发，单独遵循 **GNU General Public License v3.0 (GPL-3.0)** 开源协议（完整 `LICENSE` 与 `CREDITS.md` 均已保留在目录内）：
+- **上游 GRUB 主题原作者**：`ylhcq` — [Tachibana_Sherry_Fedora_Grub_theme](https://github.com/ylhcqN/Tachibana_Sherry_Fedora_Grub_theme) / [GNOME-Look #2369430](https://www.gnome-look.org/p/2369430)
+- **角色版权**：橘雪莉（Tachibana Sherry）出自《魔法少女的魔女审判》（*Mahou Shoujo no Majo Saiban*），© Acacia
 
 ---
 

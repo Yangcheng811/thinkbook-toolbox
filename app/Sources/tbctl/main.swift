@@ -23,6 +23,8 @@ tbctl — ThinkBook toolbox command line
                                                 check GitHub Releases for OpenCore EFI updates (G6 ADR)
   tbctl efi-verify <efi.zip> [sha256]           verify local EFI archive SHA-256 and OpenCore structure
   tbctl verbose [on|off]                        show or toggle OpenCore -v verbose boot flag in config.plist
+  tbctl theme [status|default|sherry|set <name>|import <dir> [auto|light|dark]]
+                                                show or switch OpenCore OpenCanopy boot theme
   tbctl nvdec-fix [on|off]                      show or toggle RTX 5060 green-screen fix in nvrm610.conf
   tbctl speakers-plan <config.plist> [out.plist] dry run of the speaker config merge
   tbctl speakers-install <mounted-EFI> [SimpleHDA.kext]   install the speaker drivers (asks for your password)
@@ -211,6 +213,74 @@ if cmd == "verbose" {
     } else {
         let status = EFIUpdater.readVerboseBoot(efi: efi)
         print("verbose boot (-v): \(status.enabled ? "on" : "off") (\(status.source == .configPlist ? "config.plist" : "nvram"))")
+    }
+    exit(0)
+}
+if cmd == "theme" {
+    let efi = EFIPartition.list().first
+    let sub = args.dropFirst().first?.lowercased()
+    do {
+        switch sub {
+        case nil, "status":
+            let st = OpenCoreTheme.readStatus(efi: efi)
+            print("Theme       \(st.displayName)")
+            if let v = st.pickerVariant { print("Variant     \(v)") }
+            if let m = st.pickerMode { print("PickerMode  \(m)") }
+            if let a = st.pickerAttributes { print("Attributes  \(a) (0x\(String(a, radix: 16)))") }
+            if let bg = st.backgroundHexRGB { print("Background  \(bg) (\(st.isLightBackground == true ? "light" : "dark"))") }
+            print("Source      \(st.source)")
+            if !st.installedCustomThemes.isEmpty {
+                print("Custom      " + st.installedCustomThemes.joined(separator: ", "))
+            }
+            if let bundled = OpenCoreTheme.bundledTachibanaSherryURL() {
+                print("Bundled     \(bundled.path)")
+            }
+        case "default", "goldengate":
+            guard let efi else { fail("No EFI partition found.") }
+            let st = try OpenCoreTheme.installTheme(.goldenGate, on: efi) { print($0) }
+            print("Theme: \(st.pickerVariant ?? OpenCoreTheme.goldenGateVariant)")
+        case "sherry", "tachibanasherry":
+            guard let efi else { fail("No EFI partition found.") }
+            let st = try OpenCoreTheme.installTheme(.tachibanaSherry, on: efi) { print($0) }
+            print("Theme: \(st.pickerVariant ?? OpenCoreTheme.tachibanaSherryVariant)")
+        case "set":
+            guard args.count >= 3 else { fail(usage) }
+            guard let efi else { fail("No EFI partition found.") }
+            let name = args[2]
+            let choice: OpenCoreThemeChoice
+            if name.lowercased() == "goldengate" || name.lowercased() == "default" {
+                choice = .goldenGate
+            } else if name.lowercased() == "sherry" || name.lowercased() == "tachibanasherry" {
+                choice = .tachibanaSherry
+            } else {
+                choice = .custom(name: name)
+            }
+            let st = try OpenCoreTheme.installTheme(choice, on: efi) { print($0) }
+            print("Theme: \(st.pickerVariant ?? choice.pickerVariant)")
+        case "import":
+            guard args.count >= 3 else { fail(usage) }
+            guard let efi else { fail("No EFI partition found.") }
+            let folderURL = URL(fileURLWithPath: args[2])
+            let bgMode: ThemeBackgroundMode
+            if args.count >= 4 {
+                guard let parsed = ThemeBackgroundMode(rawValue: args[3].lowercased()) else { fail(usage) }
+                bgMode = parsed
+            } else {
+                bgMode = .auto
+            }
+            let inspection = try OpenCoreTheme.inspectThemeFolder(at: folderURL)
+            let st = try OpenCoreTheme.installTheme(
+                .custom(name: inspection.sanitizedName),
+                sourceFolder: folderURL,
+                backgroundMode: bgMode,
+                on: efi
+            ) { print($0) }
+            print("Theme: \(st.pickerVariant ?? "Custom\\\(inspection.sanitizedName)")")
+        default:
+            fail(usage)
+        }
+    } catch {
+        fail("error: \(error)")
     }
     exit(0)
 }

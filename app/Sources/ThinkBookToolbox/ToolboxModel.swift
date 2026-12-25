@@ -142,6 +142,7 @@ final class ToolboxModel: ObservableObject {
     private var efiCheckObserver: NSObjectProtocol?
     private var verboseBootObserver: NSObjectProtocol?
     private var includeBetaEFIObserver: NSObjectProtocol?
+    private var bootThemeObserver: NSObjectProtocol?
     private var syncingBetaEFI = false
     private var efiCheckToken = 0
 
@@ -151,6 +152,9 @@ final class ToolboxModel: ObservableObject {
     @Published private(set) var verboseBoot = EFIUpdater.readVerboseBoot(efi: EFIPartition.list().first)
     @Published private(set) var updatingVerboseBoot = false
     @Published private(set) var verboseBootNote: String?
+    @Published private(set) var bootTheme = OpenCoreTheme.readStatus(efi: EFIPartition.list().first)
+    @Published private(set) var updatingBootTheme = false
+    @Published private(set) var bootThemeNote: String?
     @Published var autoCheckEFIUpdates: Bool = EFIUpdater.autoCheckEnabled {
         didSet {
             EFIUpdater.autoCheckEnabled = autoCheckEFIUpdates
@@ -200,6 +204,13 @@ final class ToolboxModel: ObservableObject {
                     self.includeBetaEFIUpdates = enabled
                     self.syncingBetaEFI = false
                 }
+            }
+        }
+        bootThemeObserver = NotificationCenter.default.addObserver(
+            forName: .thinkBookBootThemeUpdated, object: nil, queue: .main
+        ) { [weak self] note in
+            if let status = note.object as? OpenCoreThemeStatus {
+                Task { @MainActor in self?.bootTheme = status }
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
@@ -274,6 +285,32 @@ final class ToolboxModel: ObservableObject {
                 await MainActor.run { [weak self] in
                     self?.updatingVerboseBoot = false
                     self?.verboseBootNote = "\(error)"
+                }
+            }
+        }
+    }
+
+    func setBootTheme(_ choice: OpenCoreThemeChoice) {
+        guard isG6ADR, !updatingBootTheme else { return }
+        guard let targetEFI = EFIPartition.list().first else {
+            bootThemeNote = L("No EFI partition selected.")
+            return
+        }
+        updatingBootTheme = true
+        bootThemeNote = nil
+        Task.detached {
+            do {
+                let status = try OpenCoreTheme.installTheme(choice, on: targetEFI) { _ in }
+                await MainActor.run { [weak self] in
+                    self?.bootTheme = status
+                    self?.updatingBootTheme = false
+                    self?.bootThemeNote = L("Switched boot theme to %@ (restart to apply).", choice.displayName)
+                    NotificationCenter.default.post(name: .thinkBookBootThemeUpdated, object: status)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.updatingBootTheme = false
+                    self?.bootThemeNote = "\(error)"
                 }
             }
         }

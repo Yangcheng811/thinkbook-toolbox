@@ -111,6 +111,27 @@ struct UpdatesSettings: View {
                     if let note = model.verboseBootNote {
                         Text(note).font(.caption).foregroundStyle(.secondary)
                     }
+                    LabeledContent("Boot theme") {
+                        HStack(spacing: 8) {
+                            if model.updatingBootTheme {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text(model.bootTheme.displayName)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Menu("Switch…") {
+                                Button("GoldenGate (Default)") { model.setBootTheme(.goldenGate) }
+                                Button("Tachibana Sherry (Bundled)") { model.setBootTheme(.tachibanaSherry) }
+                            }
+                            .controlSize(.small)
+                            .fixedSize()
+                            .disabled(model.updatingBootTheme)
+                        }
+                    }
+                    if let note = model.bootThemeNote {
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
                     LabeledContent("OpenCore EFI") {
                         HStack(spacing: 8) {
                             if model.checkingEFI {

@@ -9,6 +9,7 @@ extension Notification.Name {
     static let thinkBookEFICheckUpdated = Notification.Name("thinkBookEFICheckUpdated")
     static let thinkBookVerboseBootUpdated = Notification.Name("thinkBookVerboseBootUpdated")
     static let thinkBookIncludeBetaEFIUpdated = Notification.Name("thinkBookIncludeBetaEFIUpdated")
+    static let thinkBookBootThemeUpdated = Notification.Name("thinkBookBootThemeUpdated")
 }
 
 enum EFISourceMode: String, CaseIterable, Identifiable {
@@ -61,8 +62,15 @@ final class DriversModel: ObservableObject {
     @Published var nvdecFix = NullMothNVDECFixStatus(state: .notInstalled, configPath: NullMothConfig.defaultConfigURL.path)
     @Published var nvdecFixNote: String?
 
+    // OpenCore Boot Theme state
+    @Published var bootTheme = OpenCoreTheme.readStatus(efi: nil)
+    @Published var pendingCustomTheme: CustomThemeInspection?
+    @Published var customThemeBackgroundMode: ThemeBackgroundMode = .auto
+    @Published var customThemeError: String?
+
     private var syncingBetaEFI = false
     private var includeBetaEFIObserver: NSObjectProtocol?
+    private var bootThemeObserver: NSObjectProtocol?
     private var efiCheckToken = 0
 
     // Local archive verification state
@@ -95,10 +103,20 @@ final class DriversModel: ObservableObject {
                 }
             }
         }
+        self.bootThemeObserver = NotificationCenter.default.addObserver(
+            forName: .thinkBookBootThemeUpdated, object: nil, queue: .main
+        ) { [weak self] note in
+            if let status = note.object as? OpenCoreThemeStatus {
+                Task { @MainActor in self?.bootTheme = status }
+            }
+        }
     }
 
     deinit {
         if let obs = includeBetaEFIObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        if let obs = bootThemeObserver {
             NotificationCenter.default.removeObserver(obs)
         }
     }
@@ -128,6 +146,8 @@ final class DriversModel: ObservableObject {
         }
         verboseBoot = EFIUpdater.readVerboseBoot(efi: efi)
         NotificationCenter.default.post(name: .thinkBookVerboseBootUpdated, object: verboseBoot)
+        bootTheme = OpenCoreTheme.readStatus(efi: efi)
+        NotificationCenter.default.post(name: .thinkBookBootThemeUpdated, object: bootTheme)
         if efiCheck != nil {
             recomputeLatestForCurrentChannel(selectLatest: false)
         }
@@ -314,6 +334,65 @@ final class DriversModel: ObservableObject {
         }
     }
 
+    func applyBootTheme(_ choice: OpenCoreThemeChoice) {
+        guard let targetEFI = efi else { return }
+        customThemeError = nil
+        let statusBox = Box<OpenCoreThemeStatus>()
+        perform(L("Switch OpenCore theme to %@", choice.displayName)) { log in
+            statusBox.value = try OpenCoreTheme.installTheme(choice, on: targetEFI, log: log)
+        } then: { [weak self] in
+            if let status = statusBox.value {
+                self?.bootTheme = status
+                NotificationCenter.default.post(name: .thinkBookBootThemeUpdated, object: status)
+            }
+        }
+    }
+
+    func chooseCustomThemeFolder() {
+        let panel = NSOpenPanel()
+        panel.title = L("Choose OpenCanopy Theme Folder")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                pendingCustomTheme = try OpenCoreTheme.inspectThemeFolder(at: url)
+                customThemeBackgroundMode = .auto
+                customThemeError = nil
+            } catch {
+                pendingCustomTheme = nil
+                customThemeError = "\(error)"
+            }
+        }
+    }
+
+    func clearPendingCustomTheme() {
+        pendingCustomTheme = nil
+        customThemeError = nil
+    }
+
+    func installPendingCustomTheme() {
+        guard let pending = pendingCustomTheme, let targetEFI = efi else { return }
+        let mode = customThemeBackgroundMode
+        let statusBox = Box<OpenCoreThemeStatus>()
+        perform(L("Import OpenCore theme %@", pending.sanitizedName)) { log in
+            statusBox.value = try OpenCoreTheme.installTheme(
+                .custom(name: pending.sanitizedName),
+                sourceFolder: pending.folderURL,
+                backgroundMode: mode,
+                on: targetEFI,
+                log: log
+            )
+        } then: { [weak self] in
+            self?.pendingCustomTheme = nil
+            if let status = statusBox.value {
+                self?.bootTheme = status
+                NotificationCenter.default.post(name: .thinkBookBootThemeUpdated, object: status)
+            }
+        }
+    }
+
     func setNVDECFix(_ enabled: Bool) {
         nvdecFixNote = nil
         let title = enabled
@@ -440,6 +519,7 @@ struct DriversView: View {
             if model.g6.isG6ADR {
                 g6OverviewSection
                 g6EFISection
+                g6BootThemeSection
                 if !model.log.isEmpty || model.error != nil {
                     logSection
                 }
@@ -720,6 +800,109 @@ struct DriversView: View {
         } footer: {
             Text("Supports installing latest or previous GitHub Releases, or a local EFI .zip archive. Every installation strictly verifies SHA-256 and OpenCore structure first, backs up your current EFI to Documents/ThinkBookToolbox Backups, preserves your SMBIOS (Serial/UUID/MLB/ROM), and safely swaps only EFI/BOOT and EFI/OC.")
                 .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var g6BootThemeSection: some View {
+        Section {
+            LabeledContent("Active theme") {
+                HStack(spacing: 6) {
+                    Text(model.bootTheme.displayName)
+                        .foregroundStyle(model.bootTheme.source == .unmounted ? .secondary : .primary)
+                    if let hex = model.bootTheme.backgroundHexRGB {
+                        Text(hex)
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.14), in: Capsule())
+                    }
+                }
+            }
+
+            if model.efi != nil {
+                LabeledContent("Switch theme") {
+                    HStack(spacing: 8) {
+                        Button("GoldenGate (Default)") { model.applyBootTheme(.goldenGate) }
+                            .controlSize(.small)
+                        Button("Tachibana Sherry") { model.applyBootTheme(.tachibanaSherry) }
+                            .controlSize(.small)
+                            .buttonStyle(.borderedProminent)
+                        Button("Import Folder…", action: model.chooseCustomThemeFolder)
+                            .controlSize(.small)
+                    }
+                }
+
+                if !model.bootTheme.extraCustomThemes.isEmpty {
+                    LabeledContent("Installed custom themes") {
+                        HStack(spacing: 6) {
+                            ForEach(model.bootTheme.extraCustomThemes, id: \.self) { name in
+                                Button(name) { model.applyBootTheme(.custom(name: name)) }
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                }
+
+                if let err = model.customThemeError {
+                    Label(err, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                }
+
+                if let pending = model.pendingCustomTheme {
+                    LabeledContent("Selected folder") {
+                        HStack(spacing: 8) {
+                            Text(L("%@ (%ld .icns)", pending.sanitizedName, pending.icnsCount))
+                                .foregroundStyle(.secondary)
+                            Button("Clear", action: model.clearPendingCustomTheme)
+                                .controlSize(.small)
+                        }
+                    }
+                    Picker("Background color", selection: $model.customThemeBackgroundMode) {
+                        ForEach(ThemeBackgroundMode.allCases) { mode in
+                            if mode == .auto, let hex = pending.sampledHexRGB {
+                                let tone = (pending.sampledIsLight == true) ? L("Light") : L("Dark")
+                                Text(L("Auto (%@ · %@)", hex, tone)).tag(mode)
+                            } else {
+                                Text(mode.title).tag(mode)
+                            }
+                        }
+                    }
+                    HStack {
+                        Spacer()
+                        Button("Install & Apply Theme", action: model.installPendingCustomTheme)
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        } header: {
+            HStack {
+                Label("OpenCore Boot Theme", systemImage: "paintbrush")
+                Spacer()
+                if model.bootTheme.choice == .tachibanaSherry {
+                    Label("Tachibana Sherry", systemImage: "sparkles")
+                        .foregroundStyle(.blue)
+                } else if model.bootTheme.choice == .goldenGate {
+                    Label("GoldenGate", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                } else if case .custom(let name) = model.bootTheme.choice {
+                    Label(name, systemImage: "folder.fill")
+                        .foregroundStyle(.indigo)
+                }
+            }
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Backs up config.plist and validates with plutil -lint before swapping. Never modifies .efi binaries or SMBIOS; EFI upgrades automatically preserve Custom/ themes and picker settings.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text("Bundled Tachibana Sherry theme is independently licensed under GPL-3.0 (upstream: ylhcq; character © Acacia).")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("Theme Repo") { NSWorkspace.shared.open(OpenCoreTheme.repoURL) }
+                        .buttonStyle(.link)
+                        .font(.footnote)
+                }
+            }
         }
     }
 

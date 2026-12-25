@@ -841,12 +841,54 @@ public enum EFIUpdater {
             if let oldArgs = oldVars["boot-args"] as? String, hasVerboseFlag(oldArgs),
                let newArgs = newVars["boot-args"] as? String, !hasVerboseFlag(newArgs) {
                 newVars["boot-args"] = "-v " + newArgs
+                var newDel = newNV["Delete"] as? [String: Any] ?? [:]
+                var delKeys = newDel[appleGuid] as? [String] ?? []
+                if !delKeys.contains("boot-args") {
+                    delKeys.append("boot-args")
+                }
+                newDel[appleGuid] = delKeys
+                newNV["Delete"] = newDel
                 log(L("Preserved verbose boot (-v) flag."))
             }
 
             newAdd[appleGuid] = newVars
             newNV["Add"] = newAdd
             newCfg["NVRAM"] = newNV
+        }
+
+        // Preserve user's custom OpenCore boot theme (PickerVariant / PickerAttributes / DefaultBackgroundColor)
+        if let oldBoot = (oldCfg["Misc"] as? [String: Any])?["Boot"] as? [String: Any],
+           let oldVariant = oldBoot["PickerVariant"] as? String,
+           oldVariant.lowercased().hasPrefix("custom\\") || oldVariant.lowercased().hasPrefix("custom/") {
+            var newMisc = newCfg["Misc"] as? [String: Any] ?? [:]
+            var newBoot = newMisc["Boot"] as? [String: Any] ?? [:]
+            newBoot["PickerMode"] = (oldBoot["PickerMode"] as? String) ?? "External"
+            newBoot["PickerVariant"] = oldVariant
+            if let oldAttrs = (oldBoot["PickerAttributes"] as? NSNumber)?.intValue {
+                newBoot["PickerAttributes"] = oldAttrs
+            }
+            newMisc["Boot"] = newBoot
+            newCfg["Misc"] = newMisc
+
+            let ocGuid = OpenCoreTheme.openCoreNVRAMGuid
+            if let oldBg = (((oldCfg["NVRAM"] as? [String: Any])?["Add"] as? [String: Any])?[ocGuid] as? [String: Any])?["DefaultBackgroundColor"] {
+                var newNV = newCfg["NVRAM"] as? [String: Any] ?? [:]
+                var newAdd = newNV["Add"] as? [String: Any] ?? [:]
+                var uiVars = newAdd[ocGuid] as? [String: Any] ?? [:]
+                uiVars["DefaultBackgroundColor"] = oldBg
+                newAdd[ocGuid] = uiVars
+                newNV["Add"] = newAdd
+
+                var newDel = newNV["Delete"] as? [String: Any] ?? [:]
+                var delKeys = newDel[ocGuid] as? [String] ?? []
+                if !delKeys.contains("DefaultBackgroundColor") {
+                    delKeys.append("DefaultBackgroundColor")
+                }
+                newDel[ocGuid] = delKeys
+                newNV["Delete"] = newDel
+                newCfg["NVRAM"] = newNV
+            }
+            log(L("Preserved OpenCore boot theme (%@).", oldVariant))
         }
 
         return try PropertyListSerialization.data(fromPropertyList: newCfg, format: .xml, options: 0)
@@ -861,7 +903,15 @@ public enum EFIUpdater {
         bootArgs.split(whereSeparator: \.isWhitespace).contains("-v")
     }
 
-    /// Reads `-v` status from mounted EFI's `config.plist` if available, falling back to live NVRAM.
+    /// Reads live boot-args from IODeviceTree NVRAM (`boot-args`, compatible with CFString/CFData)
+    /// and falls back to `sysctl kern.bootargs`.
+    public static func liveBootArgs() -> String {
+        Registry.nvramString("boot-args", fallbackGuid: appleNVRAMGuid)
+            ?? Registry.sysctlString("kern.bootargs")
+            ?? ""
+    }
+
+    /// Reads `-v` status from mounted EFI's `config.plist` if available, falling back to live NVRAM / `kern.bootargs`.
     public static func readVerboseBoot(efi: EFIPartition?) -> VerboseBootStatus {
         if let cfgURL = efi?.configURL,
            let data = try? Data(contentsOf: cfgURL),
@@ -872,9 +922,49 @@ public enum EFIUpdater {
            let args = vars["boot-args"] as? String {
             return VerboseBootStatus(enabled: hasVerboseFlag(args), source: .configPlist, bootArgs: args)
         }
-        let liveArgs = Registry.nvram("\(appleNVRAMGuid):boot-args")
-            .map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)) } ?? ""
+        let liveArgs = liveBootArgs()
         return VerboseBootStatus(enabled: hasVerboseFlag(liveArgs), source: .nvram, bootArgs: liveArgs)
+    }
+
+    /// Pure transformation for toggling `-v` in `config.plist` while ensuring `"boot-args"` is listed
+    /// under `NVRAM -> Delete -> 7C436110-AB2A-4BBB-A880-FE41995C9F82` so physical NVRAM is overwritten on boot.
+    public static func applyVerboseBoot(
+        _ enabled: Bool,
+        to configData: Data
+    ) throws -> (data: Data, changed: Bool, bootArgs: String) {
+        guard var cfg = try PropertyListSerialization.propertyList(from: configData, format: nil) as? [String: Any] else {
+            throw ShellError(L("config.plist is not a dictionary"))
+        }
+
+        var nv = cfg["NVRAM"] as? [String: Any] ?? [:]
+        var add = nv["Add"] as? [String: Any] ?? [:]
+        var vars = add[appleNVRAMGuid] as? [String: Any] ?? [:]
+        let oldArgs = (vars["boot-args"] as? String) ?? ""
+        var tokens = oldArgs.split(whereSeparator: \.isWhitespace).map(String.init).filter { $0 != "-v" }
+        if enabled { tokens.insert("-v", at: 0) }
+        let newArgs = tokens.joined(separator: " ")
+
+        var del = nv["Delete"] as? [String: Any] ?? [:]
+        var delKeys = del[appleNVRAMGuid] as? [String] ?? []
+        let hasDelete = delKeys.contains("boot-args")
+
+        if hasVerboseFlag(oldArgs) == enabled && hasDelete {
+            return (data: configData, changed: false, bootArgs: oldArgs)
+        }
+
+        vars["boot-args"] = newArgs
+        add[appleNVRAMGuid] = vars
+        nv["Add"] = add
+
+        if !hasDelete {
+            delKeys.append("boot-args")
+        }
+        del[appleNVRAMGuid] = delKeys
+        nv["Delete"] = del
+        cfg["NVRAM"] = nv
+
+        let newData = try PropertyListSerialization.data(fromPropertyList: cfg, format: .xml, options: 0)
+        return (data: newData, changed: true, bootArgs: newArgs)
     }
 
     private static let configSwapScript = #"""
@@ -915,30 +1005,16 @@ public enum EFIUpdater {
 
         let oldData = try Data(contentsOf: cfgURL)
         let originalHash = SHA256.hash(data: oldData).map { String(format: "%02x", $0) }.joined()
-        guard var cfg = try PropertyListSerialization.propertyList(from: oldData, format: nil) as? [String: Any] else {
-            throw ShellError(L("config.plist is not a dictionary"))
-        }
+        let transformed = try applyVerboseBoot(enabled, to: oldData)
 
-        var nv = cfg["NVRAM"] as? [String: Any] ?? [:]
-        var add = nv["Add"] as? [String: Any] ?? [:]
-        var vars = add[appleNVRAMGuid] as? [String: Any] ?? [:]
-        let oldArgs = (vars["boot-args"] as? String) ?? ""
-        var tokens = oldArgs.split(whereSeparator: \.isWhitespace).map(String.init).filter { $0 != "-v" }
-        if enabled { tokens.insert("-v", at: 0) }
-        let newArgs = tokens.joined(separator: " ")
-
-        if hasVerboseFlag(oldArgs) == enabled {
+        if !transformed.changed {
             log(enabled ? L("Verbose boot (-v) is already enabled in config.plist.")
                         : L("Verbose boot (-v) is already disabled in config.plist."))
-            return VerboseBootStatus(enabled: enabled, source: .configPlist, bootArgs: oldArgs)
+            return VerboseBootStatus(enabled: enabled, source: .configPlist, bootArgs: transformed.bootArgs)
         }
 
-        vars["boot-args"] = newArgs
-        add[appleNVRAMGuid] = vars
-        nv["Add"] = add
-        cfg["NVRAM"] = nv
-
-        let newData = try PropertyListSerialization.data(fromPropertyList: cfg, format: .xml, options: 0)
+        let newArgs = transformed.bootArgs
+        let newData = transformed.data
         let work = fm.temporaryDirectory.appendingPathComponent("ThinkBookToolbox-verbose-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: work) }
@@ -1170,10 +1246,21 @@ public enum EFIUpdater {
         let liveEFI = URL(fileURLWithPath: mount).appendingPathComponent("EFI")
         let liveConfigURL = liveEFI.appendingPathComponent("OC/config.plist")
 
-        // 4. Stage new EFI & preserve existing SMBIOS + boot language
+        // 4. Stage new EFI & preserve existing SMBIOS, boot language, and custom boot themes
         let stageEFI = work.appendingPathComponent("stage/EFI", isDirectory: true)
         try fm.createDirectory(at: stageEFI.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Shell.run("/usr/bin/ditto", [extractedEFI.path, stageEFI.path])
+
+        let liveCustomThemes = liveEFI.appendingPathComponent("OC/Resources/Image/Custom", isDirectory: true)
+        if fm.fileExists(atPath: liveCustomThemes.path) {
+            let stageCustomThemes = stageEFI.appendingPathComponent("OC/Resources/Image/Custom", isDirectory: true)
+            try fm.createDirectory(at: stageCustomThemes.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Shell.run("/usr/bin/ditto", [liveCustomThemes.path, stageCustomThemes.path])
+            let count = (try? fm.contentsOfDirectory(atPath: liveCustomThemes.path).filter { !$0.hasPrefix(".") }.count) ?? 0
+            if count > 0 {
+                log(L("Preserved custom OpenCore themes (%ld).", count))
+            }
+        }
 
         let newConfigURL = stageEFI.appendingPathComponent("OC/config.plist")
         var originalHash = ""

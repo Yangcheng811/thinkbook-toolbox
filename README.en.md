@@ -232,7 +232,13 @@ Technical internals and reverse-engineering notes: [docs/details.md](docs/detail
 
 - **[@pandariayu](https://github.com/pandariayu)** — Original author of `thinkbook-toolbox` and `ThinkBookVPC.kext`
 - **[@Yangcheng811](https://github.com/Yangcheng811)** — ThinkBook 16p 2025 G6 ADR (`21U0`) port maintainer & hardware testing
-- **Google Antigravity (Gemini)** — Co-developed G6 ADR AMD EC0 support, tailored Drivers dashboard, safe OpenCore EFI Auto-Updater, `-v` verbose boot toggle & bilingual documentation
+- **Google Antigravity (Gemini)** — Co-developed G6 ADR AMD EC0 support, tailored Drivers dashboard, safe OpenCore EFI Auto-Updater, `-v` verbose boot toggle, boot theme manager & bilingual documentation
+
+### Bundled Theme License Notice (GPL-3.0)
+
+The bundled **`TachibanaSherry`** OpenCore (OpenCanopy) boot theme (`assets/Themes/TachibanaSherry/` and `Contents/Resources/Themes/TachibanaSherry/` inside the app bundle; standalone repo [Yangcheng811/Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)) is distributed as an independent resource bundle under the **GNU General Public License v3.0 (GPL-3.0)** with its full `LICENSE` and `CREDITS.md` preserved:
+- **Upstream GRUB Theme Author**: `ylhcq` — [Tachibana_Sherry_Fedora_Grub_theme](https://github.com/ylhcqN/Tachibana_Sherry_Fedora_Grub_theme) / [GNOME-Look #2369430](https://www.gnome-look.org/p/2369430)
+- **Character Copyright**: Tachibana Sherry from *Mahou Shoujo no Majo Saiban* (《魔法少女的魔女审判》), © Acacia
 
 ---
 

@@ -45,12 +45,54 @@ enum Registry {
         return nil
     }
 
-    static func nvram(_ key: String) -> Data? {
+    static func nvramProperty(_ key: String) -> Any? {
         let options = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/options")
         guard options != 0 else { return nil }
         defer { IOObjectRelease(options) }
         return IORegistryEntryCreateCFProperty(options, key as CFString, kCFAllocatorDefault, 0)?
-            .takeRetainedValue() as? Data
+            .takeRetainedValue()
+    }
+
+    static func nvram(_ key: String) -> Data? {
+        let raw = nvramProperty(key)
+        if let d = raw as? Data { return d }
+        if let s = raw as? String { return Data(s.utf8) }
+        return nil
+    }
+
+    /// Reads an NVRAM property as UTF-8 text (compatible with both CFString and CFData values).
+    /// Queries `key` first (e.g. `"boot-args"`), then falls back to `"\(guid):\(key)"` if provided.
+    static func nvramString(_ key: String, fallbackGuid: String? = nil) -> String? {
+        var keys = [key]
+        if let guid = fallbackGuid, !key.contains(":") {
+            keys.append("\(guid):\(key)")
+        }
+        for k in keys {
+            guard let raw = nvramProperty(k) else { continue }
+            let text: String?
+            if let s = raw as? String {
+                text = s
+            } else if let d = raw as? Data {
+                text = String(decoding: d, as: UTF8.self)
+            } else {
+                text = nil
+            }
+            if let cleaned = text?.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)),
+               !cleaned.isEmpty {
+                return cleaned
+            }
+        }
+        return nil
+    }
+
+    static func sysctlString(_ name: String) -> String? {
+        var size = 0
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var buf = [CChar](repeating: 0, count: size)
+        guard sysctlbyname(name, &buf, &size, nil, 0) == 0 else { return nil }
+        let cleaned = String(cString: buf)
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+        return cleaned.isEmpty ? nil : cleaned
     }
 
     static func le32(_ v: Any?) -> UInt32? {

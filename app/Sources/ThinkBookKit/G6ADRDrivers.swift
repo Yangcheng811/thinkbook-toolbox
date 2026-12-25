@@ -112,10 +112,7 @@ public struct G6ADRDriversStatus: Sendable {
         let info = MachineInfo.read()
         s.osVersion = ProcessInfo.processInfo.operatingSystemVersionString
         s.opencoreVersion = info.firmware
-        if let rawArgs = Registry.nvram("7C436110-AB2A-4BBB-A880-FE41995C9F82:boot-args") {
-            s.bootArgs = String(decoding: rawArgs, as: UTF8.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
-        }
+        s.bootArgs = EFIUpdater.liveBootArgs()
 
         s.kexts = loadedKextVersions(trackedKexts)
         s.codecSubsystem = Registry.le32(Registry.search("IOHDACodecFunctionSubsystemID"))

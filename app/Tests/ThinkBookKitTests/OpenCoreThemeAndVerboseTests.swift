@@ -1,0 +1,171 @@
+import XCTest
+@testable import ThinkBookKit
+
+final class OpenCoreThemeAndVerboseTests: XCTestCase {
+    private func sampleConfig(
+        bootArgs: String = "debug=0x100 keepsyms=1 -vi2c-force-polling",
+        includeBootArgsDelete: Bool = false,
+        pickerVariant: String = "Acidanthera\\GoldenGate",
+        pickerAttributes: Int = 17,
+        bgColor: Data = OpenCoreTheme.darkBackgroundColor
+    ) throws -> Data {
+        var delDict: [String: Any] = [:]
+        if includeBootArgsDelete {
+            delDict["7C436110-AB2A-4BBB-A880-FE41995C9F82"] = ["boot-args"]
+        }
+        let cfg: [String: Any] = [
+            "Misc": [
+                "Boot": [
+                    "PickerMode": "External",
+                    "PickerVariant": pickerVariant,
+                    "PickerAttributes": pickerAttributes,
+                ]
+            ],
+            "NVRAM": [
+                "Add": [
+                    "4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14": [
+                        "DefaultBackgroundColor": bgColor
+                    ],
+                    "7C436110-AB2A-4BBB-A880-FE41995C9F82": [
+                        "boot-args": bootArgs,
+                        "prev-lang:kbd": Data("zh-Hans:252".utf8),
+                    ],
+                ],
+                "Delete": delDict,
+            ],
+            "PlatformInfo": [
+                "Generic": [
+                    "SystemProductName": "MacBookPro16,1",
+                    "SystemSerialNumber": "C02TEST12345",
+                    "MLB": "C02TESTMLB0000001",
+                    "SystemUUID": "11111111-2222-3333-4444-555555555555",
+                    "ROM": Data([0x11, 0x22, 0x33, 0x44, 0x55, 0x66]),
+                ]
+            ],
+        ]
+        return try PropertyListSerialization.data(fromPropertyList: cfg, format: .xml, options: 0)
+    }
+
+    func testVerboseBootAddsDeleteEntryAndDoesNotEarlyReturnWhenMissing() throws {
+        // Case 1: boot-args already lacks -v, but NVRAM -> Delete is missing "boot-args"
+        // Must NOT early-return; must inject "boot-args" into Delete so OpenCore overwrites physical NVRAM.
+        let initial = try sampleConfig(bootArgs: "debug=0x100 -vi2c-force-polling", includeBootArgsDelete: false)
+        let resOff = try EFIUpdater.applyVerboseBoot(false, to: initial)
+        XCTAssertTrue(resOff.changed)
+        XCTAssertFalse(EFIUpdater.hasVerboseFlag(resOff.bootArgs))
+        let plistOff = try PropertyListSerialization.propertyList(from: resOff.data, format: nil) as! [String: Any]
+        let delOff = ((plistOff["NVRAM"] as? [String: Any])?["Delete"] as? [String: Any])?["7C436110-AB2A-4BBB-A880-FE41995C9F82"] as? [String]
+        XCTAssertEqual(delOff, ["boot-args"])
+
+        // Case 2: now both state and Delete match -> idempotent early return
+        let resNoop = try EFIUpdater.applyVerboseBoot(false, to: resOff.data)
+        XCTAssertFalse(resNoop.changed)
+
+        // Case 3: enabling -v prepends -v and preserves -vi2c-force-polling + Delete entry (no duplicate)
+        let resOn = try EFIUpdater.applyVerboseBoot(true, to: resOff.data)
+        XCTAssertTrue(resOn.changed)
+        XCTAssertTrue(EFIUpdater.hasVerboseFlag(resOn.bootArgs))
+        XCTAssertTrue(resOn.bootArgs.contains("-vi2c-force-polling"))
+        let plistOn = try PropertyListSerialization.propertyList(from: resOn.data, format: nil) as! [String: Any]
+        let delOn = ((plistOn["NVRAM"] as? [String: Any])?["Delete"] as? [String: Any])?["7C436110-AB2A-4BBB-A880-FE41995C9F82"] as? [String]
+        XCTAssertEqual(delOn, ["boot-args"])
+
+        // Case 4: disabling -v removes exact -v without touching -vi2c-force-polling
+        let resBackOff = try EFIUpdater.applyVerboseBoot(false, to: resOn.data)
+        XCTAssertTrue(resBackOff.changed)
+        XCTAssertFalse(EFIUpdater.hasVerboseFlag(resBackOff.bootArgs))
+        XCTAssertTrue(resBackOff.bootArgs.contains("-vi2c-force-polling"))
+    }
+
+    func testApplyThemeTachibanaSherryAndGoldenGate() throws {
+        let initial = try sampleConfig(pickerVariant: "Acidanthera\\GoldenGate", pickerAttributes: 17)
+
+        // Switch to Tachibana Sherry
+        let sherryData = try OpenCoreTheme.applyThemeConfig(
+            .tachibanaSherry,
+            backgroundColor: OpenCoreTheme.tachibanaSherryBackgroundColor,
+            to: initial
+        )
+        let sherryCfg = try PropertyListSerialization.propertyList(from: sherryData, format: nil) as! [String: Any]
+        let boot = (sherryCfg["Misc"] as? [String: Any])?["Boot"] as? [String: Any]
+        XCTAssertEqual(boot?["PickerMode"] as? String, "External")
+        XCTAssertEqual(boot?["PickerVariant"] as? String, "Custom\\TachibanaSherry")
+        XCTAssertEqual((boot?["PickerAttributes"] as? NSNumber)?.intValue, 145) // 17 | 128
+
+        let ocGuid = OpenCoreTheme.openCoreNVRAMGuid
+        let bgAdd = (((sherryCfg["NVRAM"] as? [String: Any])?["Add"] as? [String: Any])?[ocGuid] as? [String: Any])?["DefaultBackgroundColor"] as? Data
+        XCTAssertEqual(bgAdd, OpenCoreTheme.tachibanaSherryBackgroundColor)
+        XCTAssertEqual(OpenCoreTheme.hexRGB(fromBGRA: bgAdd!), "#EEF4FB")
+        XCTAssertTrue(OpenCoreTheme.isLightBGRA(bgAdd!))
+
+        let bgDel = ((sherryCfg["NVRAM"] as? [String: Any])?["Delete"] as? [String: Any])?[ocGuid] as? [String]
+        XCTAssertEqual(bgDel, ["DefaultBackgroundColor"])
+
+        // SMBIOS must remain completely untouched
+        let gen = ((sherryCfg["PlatformInfo"] as? [String: Any])?["Generic"] as? [String: Any])
+        XCTAssertEqual(gen?["SystemSerialNumber"] as? String, "C02TEST12345")
+
+        // Switch back to GoldenGate
+        let defaultData = try OpenCoreTheme.applyThemeConfig(
+            .goldenGate,
+            backgroundColor: OpenCoreTheme.darkBackgroundColor,
+            to: sherryData
+        )
+        let defaultCfg = try PropertyListSerialization.propertyList(from: defaultData, format: nil) as! [String: Any]
+        let defaultBoot = (defaultCfg["Misc"] as? [String: Any])?["Boot"] as? [String: Any]
+        XCTAssertEqual(defaultBoot?["PickerVariant"] as? String, "Acidanthera\\GoldenGate")
+        let defaultBg = (((defaultCfg["NVRAM"] as? [String: Any])?["Add"] as? [String: Any])?[ocGuid] as? [String: Any])?["DefaultBackgroundColor"] as? Data
+        XCTAssertEqual(defaultBg, OpenCoreTheme.darkBackgroundColor)
+        let defaultDel = ((defaultCfg["NVRAM"] as? [String: Any])?["Delete"] as? [String: Any])?[ocGuid] as? [String]
+        XCTAssertEqual(defaultDel, ["DefaultBackgroundColor"])
+    }
+
+    func testMergePersonalSettingsPreservesThemeAndVerboseDelete() throws {
+        let existing = try sampleConfig(
+            bootArgs: "-v debug=0x100",
+            includeBootArgsDelete: true,
+            pickerVariant: "Custom\\TachibanaSherry",
+            pickerAttributes: 145,
+            bgColor: OpenCoreTheme.tachibanaSherryBackgroundColor
+        )
+        let incoming = try sampleConfig(
+            bootArgs: "debug=0x100 keepsyms=1",
+            includeBootArgsDelete: false,
+            pickerVariant: "Acidanthera\\GoldenGate",
+            pickerAttributes: 17,
+            bgColor: OpenCoreTheme.darkBackgroundColor
+        )
+
+        var logs: [String] = []
+        let mergedData = try EFIUpdater.mergePersonalSettings(newConfigData: incoming, existingConfigData: existing) { logs.append($0) }
+        let merged = try PropertyListSerialization.propertyList(from: mergedData, format: nil) as! [String: Any]
+
+        let boot = (merged["Misc"] as? [String: Any])?["Boot"] as? [String: Any]
+        XCTAssertEqual(boot?["PickerVariant"] as? String, "Custom\\TachibanaSherry")
+        XCTAssertEqual((boot?["PickerAttributes"] as? NSNumber)?.intValue, 145)
+
+        let nv = merged["NVRAM"] as? [String: Any]
+        let ocGuid = OpenCoreTheme.openCoreNVRAMGuid
+        let bg = ((nv?["Add"] as? [String: Any])?[ocGuid] as? [String: Any])?["DefaultBackgroundColor"] as? Data
+        XCTAssertEqual(bg, OpenCoreTheme.tachibanaSherryBackgroundColor)
+        let ocDel = (nv?["Delete"] as? [String: Any])?[ocGuid] as? [String]
+        XCTAssertEqual(ocDel, ["DefaultBackgroundColor"])
+
+        let appleGuid = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
+        let args = ((nv?["Add"] as? [String: Any])?[appleGuid] as? [String: Any])?["boot-args"] as? String ?? ""
+        XCTAssertTrue(EFIUpdater.hasVerboseFlag(args))
+        let appleDel = (nv?["Delete"] as? [String: Any])?[appleGuid] as? [String]
+        XCTAssertEqual(appleDel, ["boot-args"])
+    }
+
+    func testSanitizeThemeNameAndBackgroundResolution() {
+        XCTAssertEqual(OpenCoreTheme.sanitizeThemeName("My Cool Theme! (v2)"), "My_Cool_Theme_v2")
+        XCTAssertEqual(OpenCoreTheme.sanitizeThemeName("___"), "CustomTheme")
+        XCTAssertEqual(OpenCoreTheme.resolveBackgroundColor(mode: .dark, sampledBGRA: OpenCoreTheme.tachibanaSherryBackgroundColor),
+                       OpenCoreTheme.darkBackgroundColor)
+        XCTAssertEqual(OpenCoreTheme.resolveBackgroundColor(mode: .light, sampledBGRA: OpenCoreTheme.darkBackgroundColor),
+                       OpenCoreTheme.defaultLightBackgroundColor)
+        XCTAssertEqual(OpenCoreTheme.resolveBackgroundColor(mode: .auto, sampledBGRA: OpenCoreTheme.tachibanaSherryBackgroundColor),
+                       OpenCoreTheme.tachibanaSherryBackgroundColor)
+    }
+}
