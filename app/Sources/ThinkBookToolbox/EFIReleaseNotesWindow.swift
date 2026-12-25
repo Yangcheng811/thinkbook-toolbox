@@ -136,20 +136,21 @@ private struct EFIReleaseNotesView: View {
                 HSplitView {
                     // Left sidebar: all versions with timestamps
                     List(filteredReleases, selection: $selectedTag) { rel in
+                        let isSelected = (selectedTag == rel.tag)
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
                                 Text(rel.tag)
                                     .font(.headline.monospaced())
                                 Spacer()
                                 if isInstalled(rel) {
-                                    badge(L("Installed"), color: .green)
+                                    SidebarStatusBadge(text: L("Installed"), color: .green, isSelected: isSelected)
                                 } else if isLatestInChannel(rel) {
-                                    badge(L("Latest"), color: .blue)
+                                    SidebarStatusBadge(text: L("Latest"), color: .blue, isSelected: isSelected)
                                 }
                                 if rel.isDeprecated {
-                                    badge(L("Deprecated"), color: .red)
+                                    SidebarStatusBadge(text: L("Deprecated"), color: .red, isSelected: isSelected)
                                 } else if rel.isPrerelease {
-                                    badge(L("Pre-release"), color: .orange)
+                                    SidebarStatusBadge(text: L("Pre-release"), color: .orange, isSelected: isSelected)
                                 }
                             }
                             Text(rel.channel.title)
@@ -170,6 +171,8 @@ private struct EFIReleaseNotesView: View {
                     // Right detail pane: full metadata & Markdown release notes
                     if let rel = activeRelease {
                         detailPane(rel)
+                            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
                     } else {
                         Text("Select a version to view release notes.")
                             .foregroundStyle(.secondary)
@@ -302,5 +305,66 @@ private struct EFIReleaseNotesView: View {
             .padding(.vertical, 2)
             .background(color.opacity(0.18), in: Capsule())
             .foregroundStyle(color)
+    }
+}
+
+/// High-contrast capsule badge for macOS sidebar `List` rows.
+/// Automatically switches to crisp white-on-translucent-white whenever the row sits on an
+/// emphasized accent-colored selection highlight (preventing blue-on-blue low contrast).
+struct SidebarStatusBadge: View {
+    let text: String
+    let color: Color
+    let isSelected: Bool
+
+    var body: some View {
+        if #available(macOS 14.0, *) {
+            AdaptiveSidebarBadge(text: text, color: color)
+        } else {
+            LegacySidebarBadge(text: text, color: color, isSelected: isSelected)
+        }
+    }
+}
+
+@available(macOS 14.0, *)
+private struct AdaptiveSidebarBadge: View {
+    @Environment(\.backgroundProminence) private var backgroundProminence
+    let text: String
+    let color: Color
+
+    private var emphasized: Bool { backgroundProminence == .increased }
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(emphasized ? Color.white.opacity(0.24) : color.opacity(0.18), in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(emphasized ? Color.white.opacity(0.35) : .clear, lineWidth: 0.5)
+            )
+            .foregroundStyle(emphasized ? .white : color)
+    }
+}
+
+private struct LegacySidebarBadge: View {
+    @Environment(\.controlActiveState) private var activeState
+    let text: String
+    let color: Color
+    let isSelected: Bool
+
+    private var emphasized: Bool { isSelected && activeState == .key }
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(emphasized ? Color.white.opacity(0.24) : color.opacity(0.18), in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(emphasized ? Color.white.opacity(0.35) : .clear, lineWidth: 0.5)
+            )
+            .foregroundStyle(emphasized ? .white : color)
     }
 }

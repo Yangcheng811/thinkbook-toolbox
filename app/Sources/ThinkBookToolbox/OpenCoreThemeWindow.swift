@@ -292,10 +292,12 @@ struct OpenCoreThemeManagerView: View {
                 // Right detail pane
                 if let item = activeItem {
                     detailPane(item)
+                        .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
                 } else {
                     Text("Select a theme to preview its details.")
                         .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
@@ -335,9 +337,13 @@ struct OpenCoreThemeManagerView: View {
     }
 
     private func sidebarRow(_ item: OpenCoreThemeItem) -> some View {
-        HStack(spacing: 10) {
-            ThemePreviewImage(url: item.previewImageURL, isLightFallback: item.isLightBackground)
+        let isSelected = (store.selectedID == item.id)
+        return HStack(spacing: 10) {
+            Color.clear
                 .frame(width: 56, height: 35)
+                .overlay {
+                    ThemePreviewImage(url: item.previewImageURL, isLightFallback: item.isLightBackground)
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -351,11 +357,11 @@ struct OpenCoreThemeManagerView: View {
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if store.isActive(item) {
-                        badge(L("Active"), color: .green)
+                        SidebarStatusBadge(text: L("Active"), color: .green, isSelected: isSelected)
                     } else if item.category == .builtIn {
-                        badge(L("Built-in"), color: .blue)
+                        SidebarStatusBadge(text: L("Built-in"), color: .blue, isSelected: isSelected)
                     } else {
-                        badge(L("Custom"), color: .purple)
+                        SidebarStatusBadge(text: L("Custom"), color: .purple, isSelected: isSelected)
                     }
                 }
                 Text(item.subtitle)
@@ -369,20 +375,27 @@ struct OpenCoreThemeManagerView: View {
 
     @ViewBuilder
     private func detailPane(_ item: OpenCoreThemeItem) -> some View {
+        let categoryLabel = item.category == .builtIn ? L("Built-in") : L("Custom")
+        let showLicenseBadge = !item.license.isEmpty
+            && item.license != categoryLabel
+            && item.license != L("Custom")
+            && item.license != L("Not specified")
         VStack(alignment: .leading, spacing: 0) {
             // Header
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(item.title)
                         .font(.title2.bold())
+                        .lineLimit(1)
                     if store.isActive(item) {
                         badge(L("Active"), color: .green)
                     }
-                    badge(item.category == .builtIn ? L("Built-in") : L("Custom"),
-                          color: item.category == .builtIn ? .blue : .purple)
+                    badge(categoryLabel, color: item.category == .builtIn ? .blue : .purple)
                     badge(item.isLightBackground ? L("Light background") : L("Dark background"),
                           color: item.isLightBackground ? .orange : .indigo)
-                    badge(item.license, color: .secondary)
+                    if showLicenseBadge {
+                        badge(item.license, color: .secondary)
+                    }
                     Spacer()
                 }
                 Text(item.subtitle)
@@ -395,10 +408,13 @@ struct OpenCoreThemeManagerView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    // 16:10 Hero Preview
-                    ThemePreviewImage(url: item.previewImageURL, isLightFallback: item.isLightBackground)
+                    // 16:10 Hero Preview — strictly size-isolated so 16:9 / ultrawide Background.icns never overflows
+                    Color.clear
                         .aspectRatio(16.0 / 10.0, contentMode: .fit)
                         .frame(maxWidth: .infinity)
+                        .overlay {
+                            ThemePreviewImage(url: item.previewImageURL, isLightFallback: item.isLightBackground)
+                        }
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -708,33 +724,39 @@ struct AddCustomThemeSheet: View {
 }
 
 /// Decodes and renders either a bundled JPEG/PNG preview or a custom theme's `Background.icns`.
+/// Strictly isolates its layout bounds via `Color.clear.overlay` so wide (16:9 / 21:9) images
+/// fill and clip cleanly without ever expanding parent containers.
 private struct ThemePreviewImage: View {
     let url: URL?
     let isLightFallback: Bool
 
     var body: some View {
-        if let url, let cg = OpenCoreTheme.loadPreviewCGImage(at: url) {
-            Image(decorative: cg, scale: 1.0)
-                .resizable()
-                .scaledToFill()
-        } else {
-            ZStack {
-                LinearGradient(
-                    colors: isLightFallback
-                        ? [Color(red: 0.93, green: 0.96, blue: 0.99), Color(red: 0.84, green: 0.90, blue: 0.97)]
-                        : [Color(red: 0.10, green: 0.13, blue: 0.18), Color(red: 0.05, green: 0.06, blue: 0.09)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                VStack(spacing: 4) {
-                    Image(systemName: "photo")
-                        .font(.title3)
-                        .foregroundStyle(isLightFallback ? Color.black.opacity(0.35) : Color.white.opacity(0.45))
-                    Text("No Background.icns")
-                        .font(.caption2)
-                        .foregroundStyle(isLightFallback ? Color.black.opacity(0.45) : Color.white.opacity(0.55))
+        Color.clear
+            .overlay {
+                if let url, let cg = OpenCoreTheme.loadPreviewCGImage(at: url) {
+                    Image(decorative: cg, scale: 1.0)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    ZStack {
+                        LinearGradient(
+                            colors: isLightFallback
+                                ? [Color(red: 0.93, green: 0.96, blue: 0.99), Color(red: 0.84, green: 0.90, blue: 0.97)]
+                                : [Color(red: 0.10, green: 0.13, blue: 0.18), Color(red: 0.05, green: 0.06, blue: 0.09)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        VStack(spacing: 4) {
+                            Image(systemName: "photo")
+                                .font(.title3)
+                                .foregroundStyle(isLightFallback ? Color.black.opacity(0.35) : Color.white.opacity(0.45))
+                            Text("No Background.icns")
+                                .font(.caption2)
+                                .foregroundStyle(isLightFallback ? Color.black.opacity(0.45) : Color.white.opacity(0.55))
+                        }
+                    }
                 }
             }
-        }
+            .clipped()
     }
 }

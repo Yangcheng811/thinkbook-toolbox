@@ -233,8 +233,17 @@ public enum OpenCoreTheme {
         return candidates.map(\.standardizedFileURL).first { fm.fileExists(atPath: $0.path) }
     }
 
-    /// Loads the highest-resolution CGImage from a `.jpg`/`.png` preview or OpenCanopy `.icns` file.
-    public static func loadPreviewCGImage(at url: URL) -> CGImage? {
+    private static let previewCache: NSCache<NSString, CGImage> = {
+        let c = NSCache<NSString, CGImage>()
+        c.countLimit = 24
+        return c
+    }()
+
+    /// Loads a display-ready CGImage from a `.jpg`/`.png` preview or OpenCanopy `.icns` file,
+    /// picking the highest-resolution representation and downsampling large 5K assets cleanly.
+    public static func loadPreviewCGImage(at url: URL, maxPixelSize: Int = 1280) -> CGImage? {
+        let key = "\(url.path)#\(maxPixelSize)" as NSString
+        if let cached = previewCache.object(forKey: key) { return cached }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let count = CGImageSourceGetCount(source)
         guard count > 0 else { return nil }
@@ -249,7 +258,15 @@ public enum OpenCoreTheme {
                 bestIndex = i
             }
         }
-        return CGImageSourceCreateImageAtIndex(source, bestIndex, nil)
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        let img = CGImageSourceCreateThumbnailAtIndex(source, bestIndex, thumbOpts as CFDictionary)
+            ?? CGImageSourceCreateImageAtIndex(source, bestIndex, nil)
+        if let img { previewCache.setObject(img, forKey: key) }
+        return img
     }
 
     // MARK: - Local Custom Theme Library & Catalog
@@ -300,7 +317,7 @@ public enum OpenCoreTheme {
             title: cleanName,
             subtitle: "Custom\\\(cleanName)",
             author: L("Imported by user"),
-            license: fm.fileExists(atPath: dest.appendingPathComponent("LICENSE").path) ? L("See bundled LICENSE") : L("Custom"),
+            license: fm.fileExists(atPath: dest.appendingPathComponent("LICENSE").path) ? L("See bundled LICENSE") : L("Not specified"),
             resolution: L("Custom OpenCanopy theme"),
             icnsCount: copied,
             backgroundMode: backgroundMode,
@@ -471,7 +488,7 @@ public enum OpenCoreTheme {
                 title: name,
                 subtitle: "Custom\\\(name)",
                 author: L("User Custom Theme"),
-                license: hasLicense ? L("See bundled LICENSE") : L("Custom"),
+                license: hasLicense ? L("See bundled LICENSE") : L("Not specified"),
                 resolution: hasBg ? L("Custom Background.icns") : L("Icons only"),
                 icnsCount: icns,
                 backgroundMode: savedMode,

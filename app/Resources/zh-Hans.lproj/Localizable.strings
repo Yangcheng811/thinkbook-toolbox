@@ -697,3 +697,4 @@
 "No Background.icns (will use solid background color)" = "未包含 Background.icns（将使用纯色背景）";
 "Imported themes are saved to your local theme library so you can preview them in the list and apply them to EFI with one click." = "导入后的主题会保存到本地主题库，立刻在左侧列表显示实时壁纸缩略图与详情，随时一键应用到 EFI。";
 "Add to Theme Library" = "添加到主题库";
+"Not specified" = "未指定";

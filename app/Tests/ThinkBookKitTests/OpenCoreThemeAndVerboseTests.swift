@@ -193,7 +193,7 @@ final class OpenCoreThemeAndVerboseTests: XCTestCase {
             XCTAssertEqual(imported.icnsCount, 2)
             XCTAssertTrue(imported.isLightBackground)
             XCTAssertNotNil(imported.previewImageURL)
-            XCTAssertNotNil(imported.previewImageURL.flatMap(OpenCoreTheme.loadPreviewCGImage(at:)))
+            XCTAssertNotNil(imported.previewImageURL.flatMap { OpenCoreTheme.loadPreviewCGImage(at: $0) })
             XCTAssertFalse(fm.fileExists(atPath: libRoot.appendingPathComponent("Sakura_Theme/Bad.efi").path))
 
             let items = OpenCoreTheme.catalog(efi: nil, libraryRoot: libRoot)
