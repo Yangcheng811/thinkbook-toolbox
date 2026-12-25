@@ -13,7 +13,7 @@
 >
 > 本仓库是进入 macOS 后使用的配套控制中心工具。如需 **ThinkBook 16p 2025 (G6 ADR · `21U0`) 完整 OpenCore EFI（支持 RTX 5060 独显直连 / Radeon 610M 核显双卡、MT7925 Wi-Fi 7 & 5 GHz 热点 & 隔空投送）与从零安装 macOS 26 Tahoe 详细教程**，请前往主项目仓库：
 >
-> 👉 **[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)**（最新正式版：独显直连 [`v1.2.4`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.2.4) ｜ 核显双卡 [`v1.0.4-igpu`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.0.4-igpu)）
+> 👉 **[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)**（最新正式版：独显直连 [`v1.2.5`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.2.5) ｜ 核显双卡 [`v1.0.5-igpu`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.0.5-igpu)）
 
 > [!NOTE]
 > **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.3.1`）**：
