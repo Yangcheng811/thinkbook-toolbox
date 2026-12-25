@@ -16,6 +16,7 @@ final class EFIReleaseNotesWindow {
             w.title = L("OpenCore EFI Release Notes")
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             w.isReleasedWhenClosed = false
+            w.hidesOnDeactivate = false
             w.minSize = NSSize(width: 680, height: 460)
             w.setContentSize(NSSize(width: 820, height: 600))
             w.center()

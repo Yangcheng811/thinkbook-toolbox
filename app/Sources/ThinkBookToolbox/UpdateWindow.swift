@@ -15,6 +15,7 @@ final class UpdateWindow {
             w.title = L("Software Update")
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
+            w.hidesOnDeactivate = false
             w.level = .floating
             w.center()
             window = w

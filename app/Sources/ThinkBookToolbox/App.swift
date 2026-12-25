@@ -2,6 +2,37 @@ import SwiftUI
 import ThinkBookKit
 import ThinkBookAudio
 
+/// Keeps standalone Toolbox windows visible and restores frontmost focus after external modals
+/// (such as macOS SecurityAgent admin authentication) dismiss in an LSUIElement menu bar app.
+@MainActor
+enum WindowFocus {
+    static func restore(preferring preferred: NSWindow? = nil) {
+        let apply = {
+            for w in NSApp.windows where !(w is NSPanel) && w.isVisible {
+                w.hidesOnDeactivate = false
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            if let preferred, preferred.isVisible {
+                preferred.hidesOnDeactivate = false
+                preferred.orderFrontRegardless()
+                preferred.makeKeyAndOrderFront(nil)
+                return
+            }
+            if let target = NSApp.windows.first(where: {
+                !($0 is NSPanel) && $0.isVisible && !$0.className.contains("StatusBar")
+            }) {
+                target.hidesOnDeactivate = false
+                target.orderFrontRegardless()
+                target.makeKeyAndOrderFront(nil)
+            }
+        }
+        apply()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            apply()
+        }
+    }
+}
+
 /// `open -a ThinkBookToolbox --args --drivers` opens the Drivers window straight away.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -96,9 +127,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let w = NSWindow(contentViewController: NSHostingController(rootView: DriversView()))
             w.title = L("ThinkBook Drivers")
             w.isReleasedWhenClosed = false
+            w.hidesOnDeactivate = false
             w.center()
             driversWindow = w
         }
+        driversWindow?.hidesOnDeactivate = false
         driversWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -110,6 +143,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         if let item = Self.settingsMenuItem(in: NSApp.mainMenu), let menu = item.menu {
             menu.performActionForItem(at: menu.index(of: item))
+            DispatchQueue.main.async {
+                for w in NSApp.windows where !(w is NSPanel) && w.isVisible {
+                    w.hidesOnDeactivate = false
+                }
+            }
             return
         }
         // Fallback: the same panes in an AppKit tab view controller with toolbar tabs.
@@ -117,9 +155,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let w = NSWindow(contentViewController: SettingsTabController(model: ToolboxModel.shared))
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
+            w.hidesOnDeactivate = false
             w.center()
             settingsWindow = w
         }
+        settingsWindow?.hidesOnDeactivate = false
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
 

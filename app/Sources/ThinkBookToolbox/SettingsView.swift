@@ -41,6 +41,11 @@ struct SettingsView: View {
         }
         .frame(width: 480)
         .environmentObject(model)
+        .onAppear {
+            for w in NSApp.windows where !(w is NSPanel) && w.isVisible {
+                w.hidesOnDeactivate = false
+            }
+        }
     }
 }
 

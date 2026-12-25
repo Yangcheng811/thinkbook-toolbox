@@ -10,6 +10,8 @@ final class OpenCoreThemeWindow {
     private var window: NSWindow?
     private let store = OpenCoreThemeStore()
 
+    var currentWindow: NSWindow? { window }
+
     func show(efi: EFIPartition? = nil) {
         store.refresh(preferredEFI: efi)
         if window == nil {
@@ -18,11 +20,13 @@ final class OpenCoreThemeWindow {
             w.title = L("OpenCore Boot Themes")
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             w.isReleasedWhenClosed = false
+            w.hidesOnDeactivate = false
             w.minSize = NSSize(width: 720, height: 500)
             w.setContentSize(NSSize(width: 860, height: 610))
             w.center()
             window = w
         }
+        window?.hidesOnDeactivate = false
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -56,6 +60,41 @@ final class OpenCoreThemeStore: ObservableObject {
     @Published var busy: String?
     @Published var notice: String?
     @Published var error: String?
+
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var appActiveObserver: NSObjectProtocol?
+    private var volumeRefreshTask: Task<Void, Never>?
+
+    init() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.scheduleVolumeRefresh() }
+            })
+        }
+        appActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.scheduleVolumeRefresh() }
+        }
+    }
+
+    deinit {
+        volumeRefreshTask?.cancel()
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for obs in workspaceObservers { wsCenter.removeObserver(obs) }
+        if let obs = appActiveObserver { NotificationCenter.default.removeObserver(obs) }
+    }
+
+    private func scheduleVolumeRefresh() {
+        guard busy == nil, !items.isEmpty else { return }
+        volumeRefreshTask?.cancel()
+        volumeRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled, let self, self.busy == nil else { return }
+            self.refresh()
+        }
+    }
 
     func refresh(preferredEFI: EFIPartition? = nil) {
         let efis = EFIPartition.list()
@@ -92,30 +131,36 @@ final class OpenCoreThemeStore: ObservableObject {
             error = L("No EFI partition found. Mount your OpenCore USB stick in Finder, then click Refresh.")
             return
         }
+        let originWindow = OpenCoreThemeWindow.shared.currentWindow ?? NSApp.keyWindow
         busy = L("Applying %@…", item.title)
         notice = nil
         error = nil
         let mode = backgroundMode ?? item.backgroundMode
         let sourceDir = item.choice.isCustomFolder && item.choice != .tachibanaSherry ? item.localFolderURL : nil
-        Task.detached {
-            do {
-                let updated = try OpenCoreTheme.installTheme(
-                    item.choice,
-                    sourceFolder: sourceDir,
-                    backgroundMode: mode,
-                    on: efi
-                ) { _ in }
-                await MainActor.run { [weak self] in
-                    self?.busy = nil
-                    self?.status = updated
-                    self?.notice = L("Switched boot theme to %@ (restart to apply).", item.title)
-                    self?.refresh(preferredEFI: efi)
+        Task { @MainActor [weak self] in
+            defer { WindowFocus.restore(preferring: originWindow) }
+            let result: Result<OpenCoreThemeStatus, Error> = await Task.detached {
+                do {
+                    let updated = try OpenCoreTheme.installTheme(
+                        item.choice,
+                        sourceFolder: sourceDir,
+                        backgroundMode: mode,
+                        on: efi
+                    ) { _ in }
+                    return .success(updated)
+                } catch {
+                    return .failure(error)
                 }
-            } catch {
-                await MainActor.run { [weak self] in
-                    self?.busy = nil
-                    self?.error = "\(error)"
-                }
+            }.value
+            guard let self else { return }
+            self.busy = nil
+            switch result {
+            case .success(let updated):
+                self.status = updated
+                self.notice = L("Switched boot theme to %@ (restart to apply).", item.title)
+                self.refresh(preferredEFI: efi)
+            case .failure(let err):
+                self.error = "\(err)"
             }
         }
     }

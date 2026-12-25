@@ -200,6 +200,7 @@ public enum EFIUpdateError: Error, CustomStringConvertible {
 public enum EFIUpdater {
     public static let repo = "Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh"
     public static let versionsMarkdownURL = URL(string: "https://raw.githubusercontent.com/\(repo)/main/VERSIONS.md")!
+    public static let versionsAPIRawURL = URL(string: "https://api.github.com/repos/\(repo)/contents/VERSIONS.md")!
     public static let versionsPageURL = URL(string: "https://github.com/\(repo)/blob/main/VERSIONS.md")!
     public static let versionFileName = ".thinkbook-efi-version"
     public static let autoCheckDefaultsKey = "autoCheckEFIUpdates"
@@ -498,13 +499,29 @@ public enum EFIUpdater {
         return out
     }
 
-    private static func fetchVersionsMarkdown() async throws -> [EFIRelease] {
-        var req = URLRequest(url: versionsMarkdownURL)
+    public static func fetchVersionsMarkdown(
+        primaryURL: URL = versionsMarkdownURL,
+        fallbackURL: URL = versionsAPIRawURL
+    ) async throws -> [EFIRelease] {
+        // 1. Primary: raw.githubusercontent.com
+        if let releases = await fetchVersionsFromURL(primaryURL, accept: nil, timeout: 15), !releases.isEmpty {
+            return releases
+        }
+        // 2. Fallback: api.github.com/repos/.../contents/VERSIONS.md with raw Accept header
+        if let releases = await fetchVersionsFromURL(fallbackURL, accept: "application/vnd.github.raw+json", timeout: 20), !releases.isEmpty {
+            return releases
+        }
+        return []
+    }
+
+    private static func fetchVersionsFromURL(_ url: URL, accept: String?, timeout: TimeInterval) async -> [EFIRelease]? {
+        var req = URLRequest(url: url)
         req.setValue("ThinkBookToolbox/\(Updater.currentVersion)", forHTTPHeaderField: "User-Agent")
-        req.timeoutInterval = 20
+        if let accept { req.setValue(accept, forHTTPHeaderField: "Accept") }
+        req.timeoutInterval = timeout
         req.cachePolicy = .reloadIgnoringLocalCacheData
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { return [] }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200 else { return nil }
         let markdown = String(decoding: data, as: UTF8.self)
         return parseVersionsMarkdown(markdown)
     }

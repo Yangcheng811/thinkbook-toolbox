@@ -143,6 +143,8 @@ final class ToolboxModel: ObservableObject {
     private var verboseBootObserver: NSObjectProtocol?
     private var includeBetaEFIObserver: NSObjectProtocol?
     private var bootThemeObserver: NSObjectProtocol?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var volumeRefreshTask: Task<Void, Never>?
     private var syncingBetaEFI = false
     private var efiCheckToken = 0
 
@@ -213,6 +215,12 @@ final class ToolboxModel: ObservableObject {
                 Task { @MainActor in self?.bootTheme = status }
             }
         }
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.scheduleEFIVolumeRefresh() }
+            })
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             if self?.autoCheckAppUpdates == true {
                 self?.checkForUpdates()
@@ -262,30 +270,44 @@ final class ToolboxModel: ObservableObject {
         efiCheck = result
     }
 
+    private func scheduleEFIVolumeRefresh() {
+        guard isG6ADR, !updatingVerboseBoot, !updatingBootTheme else { return }
+        volumeRefreshTask?.cancel()
+        volumeRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled, let self, !self.updatingVerboseBoot, !self.updatingBootTheme else { return }
+            let efi = EFIPartition.list().first
+            self.verboseBoot = EFIUpdater.readVerboseBoot(efi: efi)
+            self.bootTheme = OpenCoreTheme.readStatus(efi: efi)
+        }
+    }
+
     func setVerboseBoot(_ enabled: Bool) {
         guard isG6ADR, !updatingVerboseBoot else { return }
         guard let targetEFI = EFIPartition.list().first else {
             verboseBootNote = L("No EFI partition selected.")
             return
         }
+        let originWindow = NSApp.keyWindow
         updatingVerboseBoot = true
         verboseBootNote = nil
-        Task.detached {
-            do {
-                let status = try EFIUpdater.setVerboseBoot(enabled, on: targetEFI) { _ in }
-                await MainActor.run { [weak self] in
-                    self?.verboseBoot = status
-                    self?.updatingVerboseBoot = false
-                    self?.verboseBootNote = enabled
-                        ? L("Enabled -v in config.plist (restart to apply).")
-                        : L("Disabled -v in config.plist (restart to apply).")
-                    NotificationCenter.default.post(name: .thinkBookVerboseBootUpdated, object: status)
-                }
-            } catch {
-                await MainActor.run { [weak self] in
-                    self?.updatingVerboseBoot = false
-                    self?.verboseBootNote = "\(error)"
-                }
+        Task { @MainActor [weak self] in
+            defer { WindowFocus.restore(preferring: originWindow) }
+            let result: Result<VerboseBootStatus, Error> = await Task.detached {
+                do { return .success(try EFIUpdater.setVerboseBoot(enabled, on: targetEFI) { _ in }) }
+                catch { return .failure(error) }
+            }.value
+            guard let self else { return }
+            self.updatingVerboseBoot = false
+            switch result {
+            case .success(let status):
+                self.verboseBoot = status
+                self.verboseBootNote = enabled
+                    ? L("Enabled -v in config.plist (restart to apply).")
+                    : L("Disabled -v in config.plist (restart to apply).")
+                NotificationCenter.default.post(name: .thinkBookVerboseBootUpdated, object: status)
+            case .failure(let err):
+                self.verboseBootNote = "\(err)"
             }
         }
     }
@@ -296,22 +318,24 @@ final class ToolboxModel: ObservableObject {
             bootThemeNote = L("No EFI partition selected.")
             return
         }
+        let originWindow = NSApp.keyWindow
         updatingBootTheme = true
         bootThemeNote = nil
-        Task.detached {
-            do {
-                let status = try OpenCoreTheme.installTheme(choice, on: targetEFI) { _ in }
-                await MainActor.run { [weak self] in
-                    self?.bootTheme = status
-                    self?.updatingBootTheme = false
-                    self?.bootThemeNote = L("Switched boot theme to %@ (restart to apply).", choice.displayName)
-                    NotificationCenter.default.post(name: .thinkBookBootThemeUpdated, object: status)
-                }
-            } catch {
-                await MainActor.run { [weak self] in
-                    self?.updatingBootTheme = false
-                    self?.bootThemeNote = "\(error)"
-                }
+        Task { @MainActor [weak self] in
+            defer { WindowFocus.restore(preferring: originWindow) }
+            let result: Result<OpenCoreThemeStatus, Error> = await Task.detached {
+                do { return .success(try OpenCoreTheme.installTheme(choice, on: targetEFI) { _ in }) }
+                catch { return .failure(error) }
+            }.value
+            guard let self else { return }
+            self.updatingBootTheme = false
+            switch result {
+            case .success(let status):
+                self.bootTheme = status
+                self.bootThemeNote = L("Switched boot theme to %@ (restart to apply).", choice.displayName)
+                NotificationCenter.default.post(name: .thinkBookBootThemeUpdated, object: status)
+            case .failure(let err):
+                self.bootThemeNote = "\(err)"
             }
         }
     }

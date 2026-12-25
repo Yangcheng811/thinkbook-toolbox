@@ -69,6 +69,9 @@ final class DriversModel: ObservableObject {
     private var syncingBetaEFI = false
     private var includeBetaEFIObserver: NSObjectProtocol?
     private var bootThemeObserver: NSObjectProtocol?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var appActiveObserver: NSObjectProtocol?
+    private var volumeRefreshTask: Task<Void, Never>?
     private var efiCheckToken = 0
 
     // Local archive verification state
@@ -108,14 +111,43 @@ final class DriversModel: ObservableObject {
                 Task { @MainActor in self?.bootTheme = status }
             }
         }
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.scheduleVolumeRefresh() }
+            })
+        }
+        appActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.scheduleVolumeRefresh() }
+        }
     }
 
     deinit {
+        volumeRefreshTask?.cancel()
         if let obs = includeBetaEFIObserver {
             NotificationCenter.default.removeObserver(obs)
         }
         if let obs = bootThemeObserver {
             NotificationCenter.default.removeObserver(obs)
+        }
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for obs in workspaceObservers {
+            wsCenter.removeObserver(obs)
+        }
+        if let obs = appActiveObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
+
+    private func scheduleVolumeRefresh() {
+        guard busy == nil else { return }
+        volumeRefreshTask?.cancel()
+        volumeRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled, let self, self.busy == nil else { return }
+            self.refresh()
         }
     }
 
@@ -386,21 +418,24 @@ final class DriversModel: ObservableObject {
 
     var efi: EFIPartition? { efis.first { $0.device == selectedEFI } }
 
-    /// Runs `work` off the main thread, streaming its log lines into the window.
+    /// Runs `work` off the main thread, streaming its log lines into the window, and restores
+    /// focus to the Drivers window after administrator authentication prompts close.
     func perform(_ title: String, _ work: @escaping @Sendable (@escaping Log) throws -> Void,
                  then: (@MainActor () -> Void)? = nil) {
+        let originWindow = NSApp.keyWindow
         busy = title; error = nil
         log.append("▶︎ " + title)
         let sink: Log = { line in Task { @MainActor [weak self] in self?.log.append(line) } }
-        Task.detached {
-            let failure: String?
-            do { try work(sink); failure = nil } catch { failure = "\(error)" }
-            await MainActor.run { [failure] in
-                if let failure { self.error = failure; self.log.append("✖︎ \(failure)") }
-                self.busy = nil
-                self.refresh()
-                if failure == nil { then?() }
-            }
+        Task { @MainActor [weak self] in
+            defer { WindowFocus.restore(preferring: originWindow) }
+            let failure: String? = await Task.detached {
+                do { try work(sink); return nil } catch { return "\(error)" }
+            }.value
+            guard let self else { return }
+            if let failure { self.error = failure; self.log.append("✖︎ \(failure)") }
+            self.busy = nil
+            self.refresh()
+            if failure == nil { then?() }
         }
     }
 
