@@ -164,6 +164,13 @@
 
 在 **「驱动 → OpenCore 开机引导主题」** 或 **「设置 → 更新 → 开机主题」** 点击 **选择主题…** 即可直接启动内置的独立主题工具 **[OpenCanopy Theme Studio](https://github.com/Yangcheng811/OpenCanopy-Theme-Studio)**（打包在 `Contents/Helpers/OpenCanopy Theme Studio.app`；标题旁点 `?` 可随时查看安全机制与使用说明，切换完成后切回 Toolbox 自动刷新「当前主题」显示）：
 
+<p align="center">
+  <img src="docs/screenshots/g6-adr-theme-studio.jpg" width="760" alt="内置 OpenCanopy Theme Studio — 橘雪莉主题 16:10 完整预览" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/g6-adr-theme-wallpaper.jpg" width="720" alt="内置 OpenCanopy Theme Studio — 图片一键制作壁纸主题" />
+</p>
+
 - **16:10 完整预览与内置主题**：开箱即附带默认 **`GoldenGate`** 与 **2560×1600 16:10 HiDPI 二次元「橘雪莉（Tachibana Sherry）」主题**（GPL-3.0 独立仓库：[Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)），提供无裁切 16:10 完整预览与一键切换。
 - **✨ 图片一键制作壁纸主题 & 自定义导入**：支持任意本地图片一键裁切生成 2560×1600 HiDPI `Background.icns` 壁纸主题，并内附 3 步自定义主题导入教程，自动匹配浅色/深色文字反色（`DefaultBackgroundColor`）且自动拦截 `.efi` 等非主题文件。
 - **全流程安全、备份还原与升级保留**：支持 `config.plist` 自动备份与一键还原，经 `plutil -lint` 校验后原子写入，**绝不修改 `.efi` 与 SMBIOS 三码**（不影响 UEFI Secure Boot）；后续通过 Toolbox 升级 OpenCore EFI 时自动保留 `EFI/OC/Resources/Image/Custom/` 目录及当前主题配置。

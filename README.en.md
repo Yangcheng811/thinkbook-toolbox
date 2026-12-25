@@ -152,6 +152,13 @@ Scroll down to inspect all four driver groups in real time:
 
 Click **Choose Theme…** in **Drivers → OpenCore Boot Theme** or **Settings → Updates → Boot Theme** to launch the bundled **[OpenCanopy Theme Studio](https://github.com/Yangcheng811/OpenCanopy-Theme-Studio)** (`Contents/Helpers/OpenCanopy Theme Studio.app`; click `?` next to the title for the quick guide, and switching back to Toolbox automatically refreshes the active theme):
 
+<p align="center">
+  <img src="docs/screenshots/g6-adr-theme-studio.jpg" width="760" alt="Embedded OpenCanopy Theme Studio — Tachibana Sherry Preview" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/g6-adr-theme-wallpaper.jpg" width="720" alt="Embedded OpenCanopy Theme Studio — Wallpaper to Theme Maker" />
+</p>
+
 - **Full 16:10 Previews & Built-in Themes**: Ships with stock **`GoldenGate`** and the **2560×1600 16:10 HiDPI Tachibana Sherry** anime theme (standalone GPL-3.0 repo: [Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)) with uncropped 16:10 previews and one-click switching.
 - **One-Click Wallpaper Theme Creator & Custom Import**: Turn any local image into a 2560×1600 HiDPI `Background.icns` OpenCanopy theme in one click, or follow the built-in 3-step custom import guide with automatic light/dark label contrast (`DefaultBackgroundColor`) and `.efi` filtering.
 - **Safe Backup/Restore & Preserved Across Updates**: Automatically backs up `config.plist` (with built-in restore) and validates with `plutil -lint` before atomic replacement without touching `.efi` files or SMBIOS; future EFI updates via Toolbox automatically preserve `EFI/OC/Resources/Image/Custom/` and your active theme settings.
