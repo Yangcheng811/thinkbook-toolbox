@@ -158,23 +158,40 @@
 
 ---
 
-### 3. 一键切换 `-v` 啰嗦模式启动
+### 3. OpenCore 开机引导主题管理（内置橘雪莉主题 + 自定义导入）
 
-在 **「驱动 → OpenCore EFI 与自动更新」** 或 **「设置 → 通用 → OpenCore EFI 更新」** 中均可直接切换 **以 `-v` 啰嗦模式启动** 开关（两端实时同步）：
+在 **「驱动 → OpenCore 开机引导主题」** 或 **「设置 → 更新 → 开机主题」** 点击 **选择主题…** 即可打开独立的主从分栏 **OpenCore 开机主题** 管理窗口（标题旁点 `?` 可随时查看完整使用教程）：
 
-- **开启**：在 `EFI/OC/config.plist` 的 `boot-args` 中加入独立 `-v` 参数，重启后开机将滚动显示内核启动日志，便于排错。
-- **关闭**：仅移除独立的 `-v` 词元，**绝不影响** `-vi2c-force-polling` 等其他带 `-v` 前缀的参数。
-- **安全机制**：若 EFI 分区未挂载会自动挂载；每次修改前自动备份原 `config.plist` 到 `文稿/ThinkBookToolbox Backups/`，并通过 `plutil -lint` 与 SHA-256 校验后原子写入。
+<p align="center">
+  <img src="docs/screenshots/g6-adr-theme-manager.jpg" width="760" alt="OpenCore 开机主题管理窗口 — 橘雪莉主题预览" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/g6-adr-theme-add.png" width="520" alt="添加自定义 OpenCore 主题向导与制作教程" />
+</p>
+
+- **内置附带主题**：开箱即附带默认 **`GoldenGate`** 与 **2560×1600 16:10 HiDPI 二次元「橘雪莉（Tachibana Sherry）」主题**（GPL-3.0 独立仓库：[Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)），支持 16:10 高清预览与一键切换。
+- **添加自己的主题**：点击窗口右上角 **+ 添加自定义主题…**，内附 3 步目录格式与制作/导入教程；选文件夹后自动采样 `Background.icns` 左上角像素匹配浅色/深色文字反色（并支持手动调整），自动拦截 `.efi` 非主题文件，收入本地主题库实时预览并一键应用。
+- **全流程安全与升级保留**：切换前自动备份 `config.plist` 并通过 `plutil -lint` 校验后原子写入，**绝不修改 `.efi` 与 SMBIOS 三码**（不影响 UEFI Secure Boot）；后续通过 Toolbox 升级 OpenCore EFI 时自动保留 `EFI/OC/Resources/Image/Custom/` 目录及当前主题配置。
 
 ---
 
-### 4. 设置窗口（通用 / 键盘 / 显示 / 电池）
+### 4. 一键切换 `-v` 啰嗦模式启动
 
-点击主面板右下角齿轮图标（或按 `⌘,`）打开设置：
+在 **「驱动 → OpenCore EFI 与自动更新」** 或 **「设置 → 更新 → OpenCore EFI 更新」** 中均可直接切换 **以 `-v` 啰嗦模式启动** 开关（两端实时同步）：
+
+- **真实状态检测**：同时读取已挂载 `config.plist` 与系统实时 `kern.bootargs` / `IODeviceTree:/options` NVRAM，未挂载 EFI 时也能准确显示当前 `-v` 状态。
+- **精准词元与 NVRAM 覆盖**：仅增删独立 `-v` 词元，**绝不影响** `-vi2c-force-polling` 等其他参数；同步补齐 `NVRAM → Delete → boot-args`，确保关闭后重启立即生效、不残留跑码。
+- **安全机制**：自动备份 `config.plist` 到 `文稿/ThinkBookToolbox Backups/`，通过 `plutil -lint` 与 SHA-256 校验后原子写入；外部在访达弹出/挂载 EFI 分区也会自动刷新挂载状态，提权后自动恢复窗口置顶。
+
+---
+
+### 5. 设置窗口（通用 / 键盘 / 显示 / 电池 / 更新）
+
+点击主面板右下角齿轮图标（或按 `⌘,`）打开设置（共 5 个独立标签页，紧凑排版不遮挡程序坞）：
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-general.jpg" alt="设置 — 通用" /><br/><sub><b>通用与自动更新</b></sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-general.jpg" alt="设置 — 通用" /><br/><sub><b>通用</b></sub></td>
     <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-keyboard.png" alt="设置 — 键盘" /><br/><sub><b>键盘与静音灯</b></sub></td>
   </tr>
   <tr>
@@ -182,11 +199,15 @@
     <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-battery.jpg" alt="设置 — 电池" /><br/><sub><b>电池健康与养护</b></sub></td>
   </tr>
 </table>
+<p align="center">
+  <img src="docs/screenshots/g6-adr-settings-updates.png" width="460" alt="设置 — 更新（双 Beta 通道 / -v 开关 / 开机主题）" /><br/>
+  <sub><b>更新（应用 & EFI 双 Beta 通道、-v 开关、开机主题快捷入口）</b></sub>
+</p>
 
-- **通用**：
-  - **登录时启动**、**启动时重新应用性能模式**、**随充电器切换性能模式**（拔电/插电分别记忆上次模式）、**面板外观**（自动 / 深色 / 浅色）。
-  - **更新**：独立开关 **自动检查应用更新**，或点 **检查更新…** 手动检查；发现新版时弹出完整双语更新日志窗口，由你选择 **稍后** 或 **下载并更新**（内置 GitHub API `HTTP 403/429` 无限流自动回退）。
-  - **OpenCore EFI 更新**（G6 ADR）：独立开关 **自动检查驱动 / EFI 更新**、快捷切换 **以 `-v` 啰嗦模式启动**、查看当前 EFI 状态并一键打开 EFI 更新页。
+- **通用**：**登录时启动**、**启动时重新应用性能模式**、**随充电器切换性能模式**（拔电/插电分别记忆上次模式）、**面板外观**（自动 / 深色 / 浅色）。
+- **更新**：
+  - **应用更新**：独立开关 **自动检查应用更新** 与 **接收 Beta 版本更新**，查看当前版本并手动 **检查更新…**（内置 GitHub API 无限流自动回退）。
+  - **OpenCore EFI 更新**（G6 ADR）：独立开关 **自动检查驱动 / EFI 更新** 与 **接收 Beta 版本 EFI 更新**、快捷切换 **以 `-v` 啰嗦模式启动**、快捷打开 **开机主题（选择主题…）** 与 **检查 EFI 更新…**（`VERSIONS.md` 内置 GitHub API Raw 自动兜底）。
 - **键盘**：
   - **静音键与指示灯**：F1（扬声器静音）与 F4（麦克风静音，需配套 SSDT）状态灯与 macOS 同步。
   - **截屏键**：F10 区域截屏到剪贴板（会占用 `⌘⇧S`），PrtSc 打开系统截屏工具栏。
@@ -241,6 +262,12 @@ tbctl efi-verify /path/to/EFI.zip [expected-sha256]
 
 # 查看或切换 OpenCore -v 啰嗦模式启动
 tbctl verbose [on|off]
+
+# 查看或切换 OpenCore 开机引导主题（golden-gate / tachibana-sherry / 自定义目录）
+tbctl theme [status | set golden-gate|tachibana-sherry | import <dir>]
+
+# RTX 5060 视频绿屏修复（nvrm610.conf）状态检测与一键开关
+tbctl nvdec-fix [status|on|off]
 
 # 出厂 X-Rite 色彩校准（自动查找 Windows 分区 TPLCD_*_Default.icm）
 tbctl color [install [file.icm] | off]

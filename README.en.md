@@ -146,23 +146,40 @@ Scroll down to inspect all four driver groups in real time:
 
 ---
 
-### 3. Safe Verbose Boot (`-v`) Toggle
+### 3. OpenCore Boot Theme Manager (Bundled Tachibana Sherry + Custom Import)
 
-Available in both **Drivers → OpenCore EFI & Updates** and **Settings → General → OpenCore EFI Updates** (kept in sync):
+Click **Choose Theme…** in **Drivers → OpenCore Boot Theme** or **Settings → Updates → Boot Theme** to open the master-detail **OpenCore Boot Theme** manager (click `?` next to the title for the quick guide):
 
-- **Exact token matching**: Adds or removes only standalone `-v` in `EFI/OC/config.plist` `boot-args` without touching `-vi2c-force-polling` or any other flag.
-- **Safe write**: Auto-mounts the EFI if needed, backs up `config.plist` to `~/Documents/ThinkBookToolbox Backups/`, validates with `plutil -lint`, and applies atomically for the next reboot.
-- **Preserved across EFI updates**: Automatically carried over when upgrading EFI via the built-in updater.
+<p align="center">
+  <img src="docs/screenshots/g6-adr-theme-manager.jpg" width="760" alt="OpenCore Boot Theme Manager — Tachibana Sherry Preview" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/g6-adr-theme-add.png" width="520" alt="Add Custom OpenCore Theme Wizard & Guide" />
+</p>
+
+- **Built-in Themes**: Ships with stock **`GoldenGate`** and the **2560×1600 16:10 HiDPI Tachibana Sherry** anime theme (standalone GPL-3.0 repo: [Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)) with crisp 16:10 previews and one-click switching.
+- **Add Your Own Theme**: Click **+ Add Custom Theme…** for a built-in 3-step guide; automatically samples `Background.icns` for light/dark label contrast (`DefaultBackgroundColor`), rejects `.efi` binaries, saves to your local theme library with live thumbnails, and applies in one click.
+- **Safe & Preserved Across Updates**: Backs up `config.plist` and validates with `plutil -lint` before atomic replacement without touching `.efi` files or SMBIOS; future EFI updates via Toolbox automatically preserve `EFI/OC/Resources/Image/Custom/` and your active theme settings.
 
 ---
 
-### 4. Settings Window (General / Keyboard / Display / Battery)
+### 4. Safe Verbose Boot (`-v`) Toggle
 
-Open **Settings** from the gear button or `⌘,`:
+Available in both **Drivers → OpenCore EFI & Updates** and **Settings → Updates → OpenCore EFI Updates** (kept in sync):
+
+- **Accurate Live Detection**: Reads mounted `config.plist` or live `kern.bootargs` / `IODeviceTree:/options` NVRAM so the switch reflects your real `-v` state even when the EFI partition is unmounted.
+- **Exact Token Matching & NVRAM Delete**: Adds or removes only standalone `-v` without touching `-vi2c-force-polling`, and keeps `NVRAM → Delete → boot-args` populated so disabling `-v` cleanly overrides cached NVRAM on reboot.
+- **Live Volume & Focus Polish**: Automatically refreshes EFI mount state when volumes mount or eject in Finder, and restores the Toolbox window to the foreground after macOS administrator authorization.
+
+---
+
+### 5. Settings Window (General / Keyboard / Display / Battery / Updates)
+
+Open **Settings** from the gear button or `⌘,` (5 compact tabs designed to stay well above the Dock):
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-general.jpg" alt="Settings — General" /><br/><sub><b>General & Updates</b></sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-general.jpg" alt="Settings — General" /><br/><sub><b>General</b></sub></td>
     <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-keyboard.png" alt="Settings — Keyboard" /><br/><sub><b>Keyboard & Mute LEDs</b></sub></td>
   </tr>
   <tr>
@@ -170,8 +187,13 @@ Open **Settings** from the gear button or `⌘,`:
     <td align="center" width="50%"><img src="docs/screenshots/g6-adr-settings-battery.jpg" alt="Settings — Battery" /><br/><sub><b>Battery & Charging</b></sub></td>
   </tr>
 </table>
+<p align="center">
+  <img src="docs/screenshots/g6-adr-settings-updates.png" width="460" alt="Settings — Updates (Beta Channels / Verbose Boot / Boot Theme)" /><br/>
+  <sub><b>Updates (App & EFI Beta Channels, Verbose Boot Toggle & Boot Theme Shortcut)</b></sub>
+</p>
 
-- **General**: Launch at login, re-apply power mode at launch, **switch power mode with the charger** (remembers separate AC and battery modes), panel appearance (`Auto / Dark / Light`), independent **Automatically check for app updates** and **Automatically check for EFI updates** toggles, manual **Check for Updates…** (displays full changelog before downloading, with automatic zero-rate-limit fallback on GitHub API `HTTP 403/429`), and the **Verbose boot (`-v`)** toggle.
+- **General**: Launch at login, re-apply power mode at launch, **switch power mode with the charger** (remembers separate AC and battery modes), and panel appearance (`Auto / Dark / Light`).
+- **Updates**: Independent **App Updates** and **OpenCore EFI Updates** auto-check & **Receive Beta Updates** toggles, **Verbose boot (`-v`)** switch, **Boot Theme (`Choose Theme…`)** shortcut, and manual update checks (with automatic GitHub API Raw fallback for `VERSIONS.md` and zero-rate-limit fallback on `HTTP 403/429`).
 - **Keyboard**: **Mute keys & lights** (F1/F4 LEDs follow macOS mute) and **Screenshot keys** (F10 area-to-clipboard via `⌘⇧S`, PrtSc screenshot toolbar).
 - **Display (Factory Color Calibration)**: Automatically finds Lenovo's per-unit X-Rite factory calibration profile (`TPLCD_<panel>_Default.icm`, e.g. `CSW 1659`) on your mounted Windows partition, validates the panel ID, displays ΔE2000 accuracy and measurement conditions, and lets you apply, choose a file manually, reinstall, or turn off to revert to macOS's default profile.
 - **Battery**: Live charge, wattage, voltage/current, max vs design capacity, charger wattage & drain warning, health, cycle count, temperature, **Conservation mode (~80%)**, **Rapid charge**, and **Always-on USB**.
@@ -199,6 +221,8 @@ tbctl drivers [--report]              # Driver status or Markdown diagnostic rep
 tbctl efi-check [discrete|hybrid]     # Check GitHub Releases + VERSIONS.md for EFI updates
 tbctl efi-verify <efi.zip> [sha256]   # Verify local EFI archive SHA-256 and structure
 tbctl verbose [on|off]                # Inspect or toggle OpenCore -v verbose boot flag
+tbctl theme [status|set|import ...]   # Manage OpenCore OpenCanopy boot themes
+tbctl nvdec-fix [status|on|off]       # Inspect or toggle RTX 5060 nvrm610.conf video fix
 tbctl color [install [file.icm] | off] # Factory X-Rite color calibration from Windows partition
 tbctl fnq-bit [0-15|off]              # Fn+Q VPC event bit (defaults to bit 0 on G6 ADR)
 ```
