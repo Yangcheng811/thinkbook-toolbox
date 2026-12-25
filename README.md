@@ -16,7 +16,9 @@
 > 👉 **[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)**（最新正式版：独显直连 [`v1.2.5.1`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.2.5.1) ｜ 核显双卡 [`v1.0.5.1-igpu`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.0.5.1-igpu)）
 
 > [!NOTE]
-> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.3.1`）**：
+> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.5`）**：
+> - **`v3.1.5` 特性**：正式内置跨平台 Rust + Tauri v2 独立工具 **[OpenCanopy Theme Studio](https://github.com/Yangcheng811/OpenCanopy-Theme-Studio)**（打包于 `Contents/Helpers/OpenCanopy Theme Studio.app`，复用内置 GPL-3.0 橘雪莉主题避免重复占位），点击「选择主题…」直接唤起完整 16:10 无裁切预览、**✨ 图片一键制作壁纸主题**、3 步导入教程与 `config.plist` 备份还原工具，切回 Toolbox 自动同步当前主题状态。
+> - **`v3.1.4` 特性**：修复 `-v` 啰嗦模式开关 NVRAM 读取/删除双根因、访达弹出/挂载 EFI 自动刷新、提权弹窗后窗口防消失以及 `VERSIONS.md` GitHub API Raw 自动兜底。
 > - **`v3.1.3.1` 修复**：将设置窗口中的「应用更新」与「OpenCore EFI 更新」拆至独立的第 5 个 **「更新」** 标签页（`通用 | 键盘 | 显示 | 电池 | 更新`），并合并版本号/状态与检查按钮为同行紧凑排版，彻底解决设置页过长被 Dock 遮挡的问题。
 > - **`v3.1.3` 特性**：新增 **App 与 OpenCore EFI 双通道「接收 Beta 版本更新」开关**（默认关闭；设置页与「驱动」页双向同步，切换即时刷新，支持 GitHub `prerelease` 与无 API 限流 Atom 回退，自动过滤 `isDeprecated` 废弃版并展示 `Beta` 徽章）；新增 `tbctl efi-check [discrete|hybrid] [--beta|--stable]`；修复混合分支 `-igpu-beta` 版本号比较逻辑。
 > - **`v3.1.2` 特性**：全应用正式更名为 **`ThinkBook 16p G6 Toolbox`**（保持 `CFBundleIdentifier = local.thinkbook.Toolbox` 与安装包名不变）；「驱动」页显卡分区内置 **NullMoth RTX 5060 在线视频绿屏修复（`nvrm610.conf`）五态检测 + 原子提权一键修复/还原开关**（含自动备份、旧 `NVMTL_NVENCVT` 清理、`VTDecoderXPCService` 重启与 `tbctl nvdec-fix`）。
@@ -158,20 +160,13 @@
 
 ---
 
-### 3. OpenCore 开机引导主题管理（内置橘雪莉主题 + 自定义导入）
+### 3. OpenCore 开机引导主题管理（内置 OpenCanopy Theme Studio + 橘雪莉主题）
 
-在 **「驱动 → OpenCore 开机引导主题」** 或 **「设置 → 更新 → 开机主题」** 点击 **选择主题…** 即可打开独立的主从分栏 **OpenCore 开机主题** 管理窗口（标题旁点 `?` 可随时查看完整使用教程）：
+在 **「驱动 → OpenCore 开机引导主题」** 或 **「设置 → 更新 → 开机主题」** 点击 **选择主题…** 即可直接启动内置的独立主题工具 **[OpenCanopy Theme Studio](https://github.com/Yangcheng811/OpenCanopy-Theme-Studio)**（打包在 `Contents/Helpers/OpenCanopy Theme Studio.app`；标题旁点 `?` 可随时查看安全机制与使用说明，切换完成后切回 Toolbox 自动刷新「当前主题」显示）：
 
-<p align="center">
-  <img src="docs/screenshots/g6-adr-theme-manager.jpg" width="760" alt="OpenCore 开机主题管理窗口 — 橘雪莉主题预览" />
-</p>
-<p align="center">
-  <img src="docs/screenshots/g6-adr-theme-add.png" width="520" alt="添加自定义 OpenCore 主题向导与制作教程" />
-</p>
-
-- **内置附带主题**：开箱即附带默认 **`GoldenGate`** 与 **2560×1600 16:10 HiDPI 二次元「橘雪莉（Tachibana Sherry）」主题**（GPL-3.0 独立仓库：[Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)），支持 16:10 高清预览与一键切换。
-- **添加自己的主题**：点击窗口右上角 **+ 添加自定义主题…**，内附 3 步目录格式与制作/导入教程；选文件夹后自动采样 `Background.icns` 左上角像素匹配浅色/深色文字反色（并支持手动调整），自动拦截 `.efi` 非主题文件，收入本地主题库实时预览并一键应用。
-- **全流程安全与升级保留**：切换前自动备份 `config.plist` 并通过 `plutil -lint` 校验后原子写入，**绝不修改 `.efi` 与 SMBIOS 三码**（不影响 UEFI Secure Boot）；后续通过 Toolbox 升级 OpenCore EFI 时自动保留 `EFI/OC/Resources/Image/Custom/` 目录及当前主题配置。
+- **16:10 完整预览与内置主题**：开箱即附带默认 **`GoldenGate`** 与 **2560×1600 16:10 HiDPI 二次元「橘雪莉（Tachibana Sherry）」主题**（GPL-3.0 独立仓库：[Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)），提供无裁切 16:10 完整预览与一键切换。
+- **✨ 图片一键制作壁纸主题 & 自定义导入**：支持任意本地图片一键裁切生成 2560×1600 HiDPI `Background.icns` 壁纸主题，并内附 3 步自定义主题导入教程，自动匹配浅色/深色文字反色（`DefaultBackgroundColor`）且自动拦截 `.efi` 等非主题文件。
+- **全流程安全、备份还原与升级保留**：支持 `config.plist` 自动备份与一键还原，经 `plutil -lint` 校验后原子写入，**绝不修改 `.efi` 与 SMBIOS 三码**（不影响 UEFI Secure Boot）；后续通过 Toolbox 升级 OpenCore EFI 时自动保留 `EFI/OC/Resources/Image/Custom/` 目录及当前主题配置。
 
 ---
 
@@ -309,7 +304,7 @@ bash make-dmg.sh    # 打包输出 dist/ThinkBookToolbox-<版本>.dmg 与 .sha25
 
 ### 内置主题许可说明（GPL-3.0）
 
-应用内打包的 OpenCore 开机引导主题 **`TachibanaSherry`（橘雪莉）**（位于 `assets/Themes/TachibanaSherry/` 及应用包 `Contents/Resources/Themes/TachibanaSherry/`，独立仓库 [Yangcheng811/Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)）作为独立资源目录随应用分发，单独遵循 **GNU General Public License v3.0 (GPL-3.0)** 开源协议（完整 `LICENSE` 与 `CREDITS.md` 均已保留在目录内）：
+应用内通过内置助手 `Contents/Helpers/OpenCanopy Theme Studio.app`（独立仓库 [Yangcheng811/OpenCanopy-Theme-Studio](https://github.com/Yangcheng811/OpenCanopy-Theme-Studio)）随包分发的 OpenCore 开机引导主题 **`TachibanaSherry`（橘雪莉）**（源码 `assets/Themes/TachibanaSherry/`，应用内 `Contents/Helpers/OpenCanopy Theme Studio.app/Contents/Resources/resources/themes/TachibanaSherry/`，独立仓库 [Yangcheng811/Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)）作为独立资源目录随应用分发，单独遵循 **GNU General Public License v3.0 (GPL-3.0)** 开源协议（完整 `LICENSE` 与 `CREDITS.md` 均已保留在目录内）：
 - **上游 GRUB 主题原作者**：`ylhcq` — [Tachibana_Sherry_Fedora_Grub_theme](https://github.com/ylhcqN/Tachibana_Sherry_Fedora_Grub_theme) / [GNOME-Look #2369430](https://www.gnome-look.org/p/2369430)
 - **角色版权**：橘雪莉（Tachibana Sherry）出自《魔法少女的魔女审判》（*Mahou Shoujo no Majo Saiban*），© Acacia
 

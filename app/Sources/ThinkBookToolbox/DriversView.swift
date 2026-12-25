@@ -365,7 +365,7 @@ final class DriversModel: ObservableObject {
     }
 
     func openThemeManager() {
-        OpenCoreThemeWindow.shared.show(efi: efi)
+        OpenCanopyThemeStudioLauncher.launch()
     }
 
     func setNVDECFix(_ enabled: Bool) {

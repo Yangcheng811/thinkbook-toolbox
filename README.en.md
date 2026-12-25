@@ -16,7 +16,9 @@ A native macOS menu-bar replacement for Lenovo Vantage on the **ThinkBook 16p 20
 > 👉 **[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)** (Latest Stable: Discrete-Direct [`v1.2.5.1`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.2.5.1) | Hybrid Dual-GPU [`v1.0.5.1-igpu`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.0.5.1-igpu))
 
 > [!NOTE]
-> **ThinkBook 16p 2025 G6 ADR (`21U0`) Edition (`v3.1.3.1`)**:
+> **ThinkBook 16p 2025 G6 ADR (`21U0`) Edition (`v3.1.5`)**:
+> - **New in `v3.1.5`**: Embeds the cross-platform Rust + Tauri v2 **[OpenCanopy Theme Studio](https://github.com/Yangcheng811/OpenCanopy-Theme-Studio)** directly inside `Contents/Helpers/OpenCanopy Theme Studio.app` (sharing the bundled GPL-3.0 Tachibana Sherry theme assets without duplicating them in the DMG). Clicking **Choose Theme…** launches the built-in Studio with uncropped 16:10 previews, **one-click image-to-wallpaper theme creation**, a 3-step custom import guide, and `config.plist` backup/restore; returning to Toolbox auto-refreshes the active theme status.
+> - **Included from `v3.1.4`**: Fixed both NVRAM root causes for the `-v` verbose boot switch, added automatic EFI mount/unmount refresh, restored foreground window focus after macOS admin authorization, and added GitHub API Raw fallback for `VERSIONS.md`.
 > - **Fixed in `v3.1.3.1`**: Split App Updates and OpenCore EFI Updates out of General into a dedicated 5th **Updates** tab (`General | Keyboard | Display | Battery | Updates`) and placed version/status readouts inline with their Check buttons, eliminating vertical overflow behind the macOS Dock.
 > - **Included from `v3.1.3`**: Added **Receive Beta Updates** toggles for both the **App** and **OpenCore EFI** (off by default; synced between Settings and Drivers tab with instant refresh, GitHub `prerelease` + zero-rate-limit Atom fallback, deprecated-release exclusion, and `Beta` badges); added `tbctl efi-check [discrete|hybrid] [--beta|--stable]`; fixed `-igpu-beta` version comparison for hybrid releases.
 > - **Included from `v3.1.2`**: Renamed display name and panel title to **`ThinkBook 16p G6 Toolbox`** (keeping `CFBundleIdentifier = local.thinkbook.Toolbox`); built-in **NullMoth RTX 5060 Online Video Green-Screen Fix (`nvrm610.conf`)** 5-state detection + atomic one-click toggle in Drivers tab (`tbctl nvdec-fix`).
@@ -146,20 +148,13 @@ Scroll down to inspect all four driver groups in real time:
 
 ---
 
-### 3. OpenCore Boot Theme Manager (Bundled Tachibana Sherry + Custom Import)
+### 3. OpenCore Boot Theme Manager (Built-in OpenCanopy Theme Studio + Tachibana Sherry)
 
-Click **Choose Theme…** in **Drivers → OpenCore Boot Theme** or **Settings → Updates → Boot Theme** to open the master-detail **OpenCore Boot Theme** manager (click `?` next to the title for the quick guide):
+Click **Choose Theme…** in **Drivers → OpenCore Boot Theme** or **Settings → Updates → Boot Theme** to launch the bundled **[OpenCanopy Theme Studio](https://github.com/Yangcheng811/OpenCanopy-Theme-Studio)** (`Contents/Helpers/OpenCanopy Theme Studio.app`; click `?` next to the title for the quick guide, and switching back to Toolbox automatically refreshes the active theme):
 
-<p align="center">
-  <img src="docs/screenshots/g6-adr-theme-manager.jpg" width="760" alt="OpenCore Boot Theme Manager — Tachibana Sherry Preview" />
-</p>
-<p align="center">
-  <img src="docs/screenshots/g6-adr-theme-add.png" width="520" alt="Add Custom OpenCore Theme Wizard & Guide" />
-</p>
-
-- **Built-in Themes**: Ships with stock **`GoldenGate`** and the **2560×1600 16:10 HiDPI Tachibana Sherry** anime theme (standalone GPL-3.0 repo: [Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)) with crisp 16:10 previews and one-click switching.
-- **Add Your Own Theme**: Click **+ Add Custom Theme…** for a built-in 3-step guide; automatically samples `Background.icns` for light/dark label contrast (`DefaultBackgroundColor`), rejects `.efi` binaries, saves to your local theme library with live thumbnails, and applies in one click.
-- **Safe & Preserved Across Updates**: Backs up `config.plist` and validates with `plutil -lint` before atomic replacement without touching `.efi` files or SMBIOS; future EFI updates via Toolbox automatically preserve `EFI/OC/Resources/Image/Custom/` and your active theme settings.
+- **Full 16:10 Previews & Built-in Themes**: Ships with stock **`GoldenGate`** and the **2560×1600 16:10 HiDPI Tachibana Sherry** anime theme (standalone GPL-3.0 repo: [Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)) with uncropped 16:10 previews and one-click switching.
+- **One-Click Wallpaper Theme Creator & Custom Import**: Turn any local image into a 2560×1600 HiDPI `Background.icns` OpenCanopy theme in one click, or follow the built-in 3-step custom import guide with automatic light/dark label contrast (`DefaultBackgroundColor`) and `.efi` filtering.
+- **Safe Backup/Restore & Preserved Across Updates**: Automatically backs up `config.plist` (with built-in restore) and validates with `plutil -lint` before atomic replacement without touching `.efi` files or SMBIOS; future EFI updates via Toolbox automatically preserve `EFI/OC/Resources/Image/Custom/` and your active theme settings.
 
 ---
 
@@ -260,7 +255,7 @@ Technical internals and reverse-engineering notes: [docs/details.md](docs/detail
 
 ### Bundled Theme License Notice (GPL-3.0)
 
-The bundled **`TachibanaSherry`** OpenCore (OpenCanopy) boot theme (`assets/Themes/TachibanaSherry/` and `Contents/Resources/Themes/TachibanaSherry/` inside the app bundle; standalone repo [Yangcheng811/Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)) is distributed as an independent resource bundle under the **GNU General Public License v3.0 (GPL-3.0)** with its full `LICENSE` and `CREDITS.md` preserved:
+The bundled **`TachibanaSherry`** OpenCore (OpenCanopy) boot theme — distributed inside the embedded helper `Contents/Helpers/OpenCanopy Theme Studio.app/Contents/Resources/resources/themes/TachibanaSherry/` (source `assets/Themes/TachibanaSherry/`; helper repo [Yangcheng811/OpenCanopy-Theme-Studio](https://github.com/Yangcheng811/OpenCanopy-Theme-Studio); standalone theme repo [Yangcheng811/Tachibana-Sherry-OpenCore-Theme](https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme)) — is distributed as an independent resource bundle under the **GNU General Public License v3.0 (GPL-3.0)** with its full `LICENSE` and `CREDITS.md` preserved:
 - **Upstream GRUB Theme Author**: `ylhcq` — [Tachibana_Sherry_Fedora_Grub_theme](https://github.com/ylhcqN/Tachibana_Sherry_Fedora_Grub_theme) / [GNOME-Look #2369430](https://www.gnome-look.org/p/2369430)
 - **Character Copyright**: Tachibana Sherry from *Mahou Shoujo no Majo Saiban* (《魔法少女的魔女审判》), © Acacia
 

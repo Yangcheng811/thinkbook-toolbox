@@ -211,4 +211,22 @@ final class OpenCoreThemeAndVerboseTests: XCTestCase {
             XCTAssertEqual(OpenCoreTheme.catalog(efi: nil, libraryRoot: libRoot).count, 2)
         }
     }
+
+    func testBundledThemeStudioHelperResolution() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("tbt-studio-\(UUID().uuidString)", isDirectory: true)
+        let fakeApp = tmp.appendingPathComponent("ThinkBookToolbox.app", isDirectory: true)
+        let helperContents = fakeApp
+            .appendingPathComponent("Contents/Helpers/\(OpenCoreTheme.themeStudioAppName)/Contents", isDirectory: true)
+        try fm.createDirectory(at: helperContents, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        try Data("<plist/>".utf8).write(to: helperContents.appendingPathComponent("Info.plist"))
+
+        let resolved = OpenCoreTheme.bundledThemeStudioURL(bundleURL: fakeApp)
+        XCTAssertEqual(
+            resolved?.standardizedFileURL.path,
+            fakeApp.appendingPathComponent("Contents/Helpers/\(OpenCoreTheme.themeStudioAppName)").standardizedFileURL.path
+        )
+    }
 }

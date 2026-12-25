@@ -669,15 +669,22 @@
 "No Background.icns found; uses solid background color." = "未包含 Background.icns，将使用纯色背景。";
 "TachibanaSherry is reserved for the bundled theme; rename your folder before importing." = "TachibanaSherry 为内置主题保留名称，请重命名你的文件夹后再导入。";
 
-/* ? Help Popover */
+/* ? Help Popover & Embedded OpenCanopy Theme Studio Launcher */
+"OpenCanopy Theme Studio Unavailable" = "无法打开内置的 OpenCanopy Theme Studio";
+"Could not launch the bundled OpenCanopy Theme Studio (%@). You can also download the standalone app from GitHub Releases." = "无法启动内置的 OpenCanopy Theme Studio（%@）。你也可以前往 GitHub Releases 下载独立版应用。";
+"The bundled OpenCanopy Theme Studio.app was not found in Contents/Helpers/. Download the standalone app from GitHub Releases to manage OpenCore boot themes." = "在应用包 Contents/Helpers/ 中未找到内置的 OpenCanopy Theme Studio.app，请前往 GitHub Releases 下载独立版以管理 OpenCore 开机主题。";
 "OpenCore Boot Theme Guide" = "OpenCore 主题使用教程";
+"Built-in OpenCanopy Theme Studio" = "内置 OpenCanopy Theme Studio";
+"Click Choose Theme… to launch the bundled OpenCanopy Theme Studio with full 16:10 previews, one-click wallpaper theme creation, custom theme import, and config.plist backup/restore." = "点击“选择主题…”即可启动内置的 OpenCanopy Theme Studio，支持 16:10 完整预览、图片一键制作壁纸主题、自定义主题导入与 config.plist 备份还原。";
 "Safe & Reversible" = "安全可回滚";
+"Every switch backs up EFI/OC/config.plist and validates with plutil -lint before atomically replacing it. .efi binaries, SMBIOS and Secure Boot are never touched." = "每次切换都会先备份 EFI/OC/config.plist 并经 plutil -lint 校验通过后再原子替换；绝不修改任何 .efi 文件、SMBIOS 三码或 Secure Boot 签名。";
 "Every switch backs up EFI/OC/config.plist to Documents/ThinkBookToolbox Backups and validates with plutil -lint before atomically replacing it. .efi binaries, SMBIOS and Secure Boot are never touched." = "每次切换都会先将 EFI/OC/config.plist 备份至“文稿/ThinkBookToolbox Backups”，经 plutil -lint 校验通过后再原子替换；绝不修改任何 .efi 文件、SMBIOS 三码或 Secure Boot 签名。";
 "Takes Effect on Restart" = "重启后生效";
 "Boot theme and light/dark label contrast (DefaultBackgroundColor) apply the next time you reboot into OpenCore OpenCanopy." = "所选主题与浅/深色文字反色（DefaultBackgroundColor）将在下次重启进入 OpenCore 引导界面时生效。";
 "Preserved Across EFI Updates" = "升级 EFI 自动保留";
 "Upgrading OpenCore EFI via Toolbox automatically preserves EFI/OC/Resources/Image/Custom/ and your active PickerVariant, PickerAttributes and background color." = "后续通过工具箱升级 OpenCore EFI 时，会自动保留 EFI/OC/Resources/Image/Custom/ 目录及当前主题配置，不会被覆盖。";
 "Restore Default Anytime" = "随时恢复默认主题";
+"In OpenCanopy Theme Studio, apply GoldenGate (Default) anytime to restore the stock OpenCore dark theme and default background color (00000000); changes take effect after restart." = "在 OpenCanopy Theme Studio 中随时应用“默认主题（GoldenGate）”即可恢复 OpenCore 原始深色界面与默认背景色（00000000），重启后生效。";
 "Open Choose Theme… and apply GoldenGate (Default) to restore the stock OpenCore dark theme and default background color (00000000)." = "点击“选择主题…”，选中“默认主题（GoldenGate）”并点击“应用此主题”，即可随时恢复 OpenCore 原始深色引导界面。";
 
 /* Add Custom Theme Guide Sheet */

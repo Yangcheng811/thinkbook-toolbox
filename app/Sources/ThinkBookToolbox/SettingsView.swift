@@ -122,7 +122,7 @@ struct UpdatesSettings: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                             Button("Choose Theme…") {
-                                OpenCoreThemeWindow.shared.show(efi: EFIPartition.list().first)
+                                OpenCanopyThemeStudioLauncher.launch()
                             }
                             .controlSize(.small)
                         }

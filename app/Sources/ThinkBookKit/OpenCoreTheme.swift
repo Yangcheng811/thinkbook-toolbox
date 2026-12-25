@@ -173,6 +173,9 @@ public enum OpenCoreTheme {
 
     public static let repoURL = URL(string: "https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme")!
     public static let goldenGateRepoURL = URL(string: "https://github.com/acidanthera/OcBinaryData")!
+    public static let themeStudioAppName = "OpenCanopy Theme Studio.app"
+    public static let themeStudioBundleID = "io.github.yangcheng811.opencanopy-theme-studio"
+    public static let themeStudioRepoURL = URL(string: "https://github.com/Yangcheng811/OpenCanopy-Theme-Studio")!
     private static let lastVariantDefaultsKey = "openCoreTheme.lastVariant"
     private static let localMetadataFileName = ".thinkbook-theme.json"
 
@@ -187,21 +190,52 @@ public enum OpenCoreTheme {
         "readme.md", "readme.txt", "copying", "copying.txt",
     ]
 
-    // MARK: - Bundled Theme Location
+    // MARK: - Embedded OpenCanopy Theme Studio & Bundled Theme Location
 
-    /// Locates the bundled GPL-3.0 `TachibanaSherry` theme directory inside the app bundle
-    /// (with fallbacks for standalone `tbctl` next to the app or in `/Applications`).
+    /// Locates the embedded `OpenCanopy Theme Studio.app` inside `Contents/Helpers/`,
+    /// with fallbacks for `tbctl` alongside the app or an installed copy in `/Applications`.
+    public static func bundledThemeStudioURL(bundleURL: URL? = Bundle.main.bundleURL) -> URL? {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+        if let bundleURL {
+            candidates.append(bundleURL.appendingPathComponent("Contents/Helpers/\(themeStudioAppName)", isDirectory: true))
+        }
+        if let exe = Bundle.main.executableURL?.resolvingSymlinksInPath() {
+            let dir = exe.deletingLastPathComponent()
+            candidates.append(dir.appendingPathComponent("../Helpers/\(themeStudioAppName)", isDirectory: true))
+            candidates.append(dir.appendingPathComponent("ThinkBookToolbox.app/Contents/Helpers/\(themeStudioAppName)", isDirectory: true))
+        }
+        candidates.append(URL(fileURLWithPath: "/Applications/ThinkBookToolbox.app/Contents/Helpers/\(themeStudioAppName)", isDirectory: true))
+        candidates.append(URL(fileURLWithPath: "/Applications/\(themeStudioAppName)", isDirectory: true))
+
+        for url in candidates {
+            let std = url.standardizedFileURL
+            if fm.fileExists(atPath: std.appendingPathComponent("Contents/Info.plist").path) {
+                return std
+            }
+        }
+        return nil
+    }
+
+    /// Locates the bundled GPL-3.0 `TachibanaSherry` theme directory inside the embedded
+    /// `OpenCanopy Theme Studio.app` helper (preferred, avoiding duplicate DMG payloads)
+    /// or the standalone `Contents/Resources/Themes/` fallback.
     public static func bundledTachibanaSherryURL() -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = []
+        if let studio = bundledThemeStudioURL() {
+            candidates.append(studio.appendingPathComponent("Contents/Resources/resources/themes/\(tachibanaSherryName)", isDirectory: true))
+        }
         if let res = Bundle.main.resourceURL {
             candidates.append(res.appendingPathComponent("Themes/\(tachibanaSherryName)", isDirectory: true))
         }
         if let exe = Bundle.main.executableURL?.resolvingSymlinksInPath() {
             let dir = exe.deletingLastPathComponent()
+            candidates.append(dir.appendingPathComponent("ThinkBookToolbox.app/Contents/Helpers/\(themeStudioAppName)/Contents/Resources/resources/themes/\(tachibanaSherryName)", isDirectory: true))
             candidates.append(dir.appendingPathComponent("ThinkBookToolbox.app/Contents/Resources/Themes/\(tachibanaSherryName)", isDirectory: true))
             candidates.append(dir.appendingPathComponent("../Resources/Themes/\(tachibanaSherryName)", isDirectory: true))
         }
+        candidates.append(URL(fileURLWithPath: "/Applications/ThinkBookToolbox.app/Contents/Helpers/\(themeStudioAppName)/Contents/Resources/resources/themes/\(tachibanaSherryName)", isDirectory: true))
         candidates.append(URL(fileURLWithPath: "/Applications/ThinkBookToolbox.app/Contents/Resources/Themes/\(tachibanaSherryName)", isDirectory: true))
         candidates.append(URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("assets/Themes/\(tachibanaSherryName)", isDirectory: true))
 
@@ -215,18 +249,23 @@ public enum OpenCoreTheme {
         return nil
     }
 
-    /// Locates a bundled lightweight preview image (`Themes/Previews/<name>.jpg`).
+    /// Locates a bundled lightweight preview image (`preview.jpg` inside embedded Studio or `Themes/Previews/<name>.jpg`).
     public static func bundledPreviewURL(for name: String) -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = []
+        if let studio = bundledThemeStudioURL() {
+            candidates.append(studio.appendingPathComponent("Contents/Resources/resources/themes/\(name)/preview.jpg"))
+        }
         if let res = Bundle.main.resourceURL {
             candidates.append(res.appendingPathComponent("Themes/Previews/\(name).jpg"))
         }
         if let exe = Bundle.main.executableURL?.resolvingSymlinksInPath() {
             let dir = exe.deletingLastPathComponent()
+            candidates.append(dir.appendingPathComponent("ThinkBookToolbox.app/Contents/Helpers/\(themeStudioAppName)/Contents/Resources/resources/themes/\(name)/preview.jpg"))
             candidates.append(dir.appendingPathComponent("ThinkBookToolbox.app/Contents/Resources/Themes/Previews/\(name).jpg"))
             candidates.append(dir.appendingPathComponent("../Resources/Themes/Previews/\(name).jpg"))
         }
+        candidates.append(URL(fileURLWithPath: "/Applications/ThinkBookToolbox.app/Contents/Helpers/\(themeStudioAppName)/Contents/Resources/resources/themes/\(name)/preview.jpg"))
         candidates.append(URL(fileURLWithPath: "/Applications/ThinkBookToolbox.app/Contents/Resources/Themes/Previews/\(name).jpg"))
         candidates.append(URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("assets/Themes/Previews/\(name).jpg"))
 

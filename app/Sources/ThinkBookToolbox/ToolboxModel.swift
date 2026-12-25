@@ -144,6 +144,7 @@ final class ToolboxModel: ObservableObject {
     private var includeBetaEFIObserver: NSObjectProtocol?
     private var bootThemeObserver: NSObjectProtocol?
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var appActiveObserver: NSObjectProtocol?
     private var volumeRefreshTask: Task<Void, Never>?
     private var syncingBetaEFI = false
     private var efiCheckToken = 0
@@ -220,6 +221,11 @@ final class ToolboxModel: ObservableObject {
             workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.scheduleEFIVolumeRefresh() }
             })
+        }
+        appActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.scheduleEFIVolumeRefresh() }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             if self?.autoCheckAppUpdates == true {

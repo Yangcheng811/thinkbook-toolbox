@@ -87,8 +87,18 @@ intents_metadata ThinkBookToolbox 13.0 "$RES" -I "$BIN/Modules" -Xcc -fmodule-ma
   -Xcc -I -Xcc "$PWD/app/Sources/CSpeakerDSP/include" -- app/Sources/ThinkBookToolbox/*.swift
 # Localisations (en, zh-Hans): Localizable.strings + InfoPlist.strings
 cp -R app/Resources/*.lproj "$RES/"
-# Bundled OpenCore themes (e.g. TachibanaSherry, independently licensed under GPL-3.0)
-if [ -d assets/Themes ]; then
+# Embedded OpenCanopy Theme Studio helper app (Rust + Tauri v2, ships bundled GPL-3.0 TachibanaSherry theme).
+# Avoids duplicating the 2.5 MB theme assets in the DMG; falls back to assets/Themes in standalone CI builds.
+THEME_STUDIO_APP="${THEME_STUDIO_APP:-../OpenCanopy-Theme-Studio/dist/OpenCanopy Theme Studio.app}"
+HELPER_STUDIO=""
+if [ -d "$THEME_STUDIO_APP/Contents" ]; then
+  echo "==> Embedding OpenCanopy Theme Studio helper"
+  mkdir -p "$APP/Contents/Helpers"
+  HELPER_STUDIO="$APP/Contents/Helpers/OpenCanopy Theme Studio.app"
+  rm -rf "$HELPER_STUDIO"
+  cp -R "$THEME_STUDIO_APP" "$HELPER_STUDIO"
+  xattr -cr "$HELPER_STUDIO" 2>/dev/null || true
+elif [ -d assets/Themes ]; then
   cp -R assets/Themes "$RES/Themes"
 fi
 cp "$BIN/tbctl" dist/
@@ -106,8 +116,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 	<key>CFBundleIdentifier</key><string>local.thinkbook.Toolbox</string>
 	<key>CFBundleName</key><string>ThinkBook 16p G6 Toolbox</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>3.1.4</string>
-	<key>CFBundleVersion</key><string>28</string>
+	<key>CFBundleShortVersionString</key><string>3.1.5</string>
+	<key>CFBundleVersion</key><string>29</string>
 	<key>NSAudioCaptureUsageDescription</key><string>Speaker tuning passes system audio through the ThinkBook speaker EQ before it reaches the built-in speakers. Nothing is recorded or saved.</string>
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>LSUIElement</key><true/>
@@ -153,6 +163,9 @@ cat > "$APPEX/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+if [ -n "$HELPER_STUDIO" ] && [ -d "$HELPER_STUDIO" ]; then
+  codesign --force --deep --sign - "$HELPER_STUDIO"
+fi
 codesign -f -s - -r='designated => identifier "local.thinkbook.Toolbox.Widget"' \
   --entitlements app/Widget/ThinkBookWidget.entitlements "$APPEX"
 
