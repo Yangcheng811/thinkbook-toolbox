@@ -168,4 +168,47 @@ final class OpenCoreThemeAndVerboseTests: XCTestCase {
         XCTAssertEqual(OpenCoreTheme.resolveBackgroundColor(mode: .auto, sampledBGRA: OpenCoreTheme.tachibanaSherryBackgroundColor),
                        OpenCoreTheme.tachibanaSherryBackgroundColor)
     }
+
+    func testLocalThemeLibraryCatalogAndPreviewLoading() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("tbt-lib-\(UUID().uuidString)", isDirectory: true)
+        let libRoot = tmp.appendingPathComponent("Themes", isDirectory: true)
+        let srcFolder = tmp.appendingPathComponent("Sakura Theme!", isDirectory: true)
+        try fm.createDirectory(at: srcFolder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        if let bundled = OpenCoreTheme.bundledTachibanaSherryURL() {
+            try fm.copyItem(at: bundled.appendingPathComponent("Background.icns"),
+                            to: srcFolder.appendingPathComponent("Background.icns"))
+            try fm.copyItem(at: bundled.appendingPathComponent("Apple.icns"),
+                            to: srcFolder.appendingPathComponent("Apple.icns"))
+            try Data("nope".utf8).write(to: srcFolder.appendingPathComponent("Bad.efi"))
+
+            let imported = try OpenCoreTheme.importToLocalLibrary(
+                from: srcFolder,
+                backgroundMode: .auto,
+                libraryRoot: libRoot
+            )
+            XCTAssertEqual(imported.title, "Sakura_Theme")
+            XCTAssertEqual(imported.icnsCount, 2)
+            XCTAssertTrue(imported.isLightBackground)
+            XCTAssertNotNil(imported.previewImageURL)
+            XCTAssertNotNil(imported.previewImageURL.flatMap(OpenCoreTheme.loadPreviewCGImage(at:)))
+            XCTAssertFalse(fm.fileExists(atPath: libRoot.appendingPathComponent("Sakura_Theme/Bad.efi").path))
+
+            let items = OpenCoreTheme.catalog(efi: nil, libraryRoot: libRoot)
+            XCTAssertEqual(items.count, 3)
+            XCTAssertTrue(items.contains { $0.choice == .goldenGate })
+            XCTAssertTrue(items.contains { $0.choice == .tachibanaSherry })
+            XCTAssertTrue(items.contains { $0.choice == .custom(name: "Sakura_Theme") })
+
+            try OpenCoreTheme.updateLocalThemeBackgroundMode(named: "Sakura_Theme", mode: .dark, libraryRoot: libRoot)
+            let updated = OpenCoreTheme.catalog(efi: nil, libraryRoot: libRoot).first { $0.title == "Sakura_Theme" }
+            XCTAssertEqual(updated?.backgroundMode, .dark)
+            XCTAssertEqual(updated?.isLightBackground, false)
+
+            try OpenCoreTheme.removeLocalTheme(named: "Sakura_Theme", libraryRoot: libRoot)
+            XCTAssertEqual(OpenCoreTheme.catalog(efi: nil, libraryRoot: libRoot).count, 2)
+        }
+    }
 }

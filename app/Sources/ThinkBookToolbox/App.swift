@@ -21,6 +21,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let tab = UserDefaults.standard.string(forKey: "settingsTab").flatMap(SettingsTab.init(rawValue:)) ?? .general
             snapshot(SettingsView(initialTab: tab).environmentObject(ToolboxModel.shared), size: NSSize(width: 480, height: 800), to: args[i + 1]); return
         }
+        if let i = args.firstIndex(of: "--snapshot-themes"), i + 1 < args.count {
+            let store = OpenCoreThemeStore()
+            store.refresh()
+            if let wanted = UserDefaults.standard.string(forKey: "themeSelect"),
+               let match = store.items.first(where: { $0.id.localizedCaseInsensitiveContains(wanted) }) {
+                store.selectedID = match.id
+            }
+            snapshot(OpenCoreThemeManagerView(store: store), size: NSSize(width: 860, height: 610), to: args[i + 1]); return
+        }
+        if let i = args.firstIndex(of: "--snapshot-theme-guide"), i + 1 < args.count {
+            snapshot(OpenCoreThemeGuidePopover(), size: NSSize(width: 370, height: 380), to: args[i + 1]); return
+        }
+        if let i = args.firstIndex(of: "--snapshot-theme-add"), i + 1 < args.count {
+            snapshot(AddCustomThemeSheet(onImported: { _ in }), size: NSSize(width: 560, height: 500), to: args[i + 1]); return
+        }
         // `--snapshot-chart temperature|fans <file.png>`: the panel chart alone, with sample data.
         if let i = args.firstIndex(of: "--snapshot-chart"), i + 2 < args.count {
             ToolboxModel.shared.fillDemoHistory()

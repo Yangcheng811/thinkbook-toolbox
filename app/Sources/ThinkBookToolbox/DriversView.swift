@@ -64,9 +64,7 @@ final class DriversModel: ObservableObject {
 
     // OpenCore Boot Theme state
     @Published var bootTheme = OpenCoreTheme.readStatus(efi: nil)
-    @Published var pendingCustomTheme: CustomThemeInspection?
-    @Published var customThemeBackgroundMode: ThemeBackgroundMode = .auto
-    @Published var customThemeError: String?
+    @Published var showThemeGuide = false
 
     private var syncingBetaEFI = false
     private var includeBetaEFIObserver: NSObjectProtocol?
@@ -334,63 +332,8 @@ final class DriversModel: ObservableObject {
         }
     }
 
-    func applyBootTheme(_ choice: OpenCoreThemeChoice) {
-        guard let targetEFI = efi else { return }
-        customThemeError = nil
-        let statusBox = Box<OpenCoreThemeStatus>()
-        perform(L("Switch OpenCore theme to %@", choice.displayName)) { log in
-            statusBox.value = try OpenCoreTheme.installTheme(choice, on: targetEFI, log: log)
-        } then: { [weak self] in
-            if let status = statusBox.value {
-                self?.bootTheme = status
-                NotificationCenter.default.post(name: .thinkBookBootThemeUpdated, object: status)
-            }
-        }
-    }
-
-    func chooseCustomThemeFolder() {
-        let panel = NSOpenPanel()
-        panel.title = L("Choose OpenCanopy Theme Folder")
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        NSApp.activate(ignoringOtherApps: true)
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                pendingCustomTheme = try OpenCoreTheme.inspectThemeFolder(at: url)
-                customThemeBackgroundMode = .auto
-                customThemeError = nil
-            } catch {
-                pendingCustomTheme = nil
-                customThemeError = "\(error)"
-            }
-        }
-    }
-
-    func clearPendingCustomTheme() {
-        pendingCustomTheme = nil
-        customThemeError = nil
-    }
-
-    func installPendingCustomTheme() {
-        guard let pending = pendingCustomTheme, let targetEFI = efi else { return }
-        let mode = customThemeBackgroundMode
-        let statusBox = Box<OpenCoreThemeStatus>()
-        perform(L("Import OpenCore theme %@", pending.sanitizedName)) { log in
-            statusBox.value = try OpenCoreTheme.installTheme(
-                .custom(name: pending.sanitizedName),
-                sourceFolder: pending.folderURL,
-                backgroundMode: mode,
-                on: targetEFI,
-                log: log
-            )
-        } then: { [weak self] in
-            self?.pendingCustomTheme = nil
-            if let status = statusBox.value {
-                self?.bootTheme = status
-                NotificationCenter.default.post(name: .thinkBookBootThemeUpdated, object: status)
-            }
-        }
+    func openThemeManager() {
+        OpenCoreThemeWindow.shared.show(efi: efi)
     }
 
     func setNVDECFix(_ enabled: Bool) {
@@ -820,65 +763,24 @@ struct DriversView: View {
                 }
             }
 
-            if model.efi != nil {
-                LabeledContent("Switch theme") {
-                    HStack(spacing: 8) {
-                        Button("GoldenGate (Default)") { model.applyBootTheme(.goldenGate) }
-                            .controlSize(.small)
-                        Button("Tachibana Sherry") { model.applyBootTheme(.tachibanaSherry) }
-                            .controlSize(.small)
-                            .buttonStyle(.borderedProminent)
-                        Button("Import Folder…", action: model.chooseCustomThemeFolder)
-                            .controlSize(.small)
-                    }
-                }
-
-                if !model.bootTheme.extraCustomThemes.isEmpty {
-                    LabeledContent("Installed custom themes") {
-                        HStack(spacing: 6) {
-                            ForEach(model.bootTheme.extraCustomThemes, id: \.self) { name in
-                                Button(name) { model.applyBootTheme(.custom(name: name)) }
-                                    .controlSize(.small)
-                            }
-                        }
-                    }
-                }
-
-                if let err = model.customThemeError {
-                    Label(err, systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                }
-
-                if let pending = model.pendingCustomTheme {
-                    LabeledContent("Selected folder") {
-                        HStack(spacing: 8) {
-                            Text(L("%@ (%ld .icns)", pending.sanitizedName, pending.icnsCount))
-                                .foregroundStyle(.secondary)
-                            Button("Clear", action: model.clearPendingCustomTheme)
-                                .controlSize(.small)
-                        }
-                    }
-                    Picker("Background color", selection: $model.customThemeBackgroundMode) {
-                        ForEach(ThemeBackgroundMode.allCases) { mode in
-                            if mode == .auto, let hex = pending.sampledHexRGB {
-                                let tone = (pending.sampledIsLight == true) ? L("Light") : L("Dark")
-                                Text(L("Auto (%@ · %@)", hex, tone)).tag(mode)
-                            } else {
-                                Text(mode.title).tag(mode)
-                            }
-                        }
-                    }
-                    HStack {
-                        Spacer()
-                        Button("Install & Apply Theme", action: model.installPendingCustomTheme)
-                            .buttonStyle(.borderedProminent)
-                    }
-                }
+            LabeledContent("Switch theme") {
+                Button("Choose Theme…", action: model.openThemeManager)
+                    .controlSize(.small)
             }
         } header: {
-            HStack {
+            HStack(spacing: 6) {
                 Label("OpenCore Boot Theme", systemImage: "paintbrush")
+                Button {
+                    model.showThemeGuide.toggle()
+                } label: {
+                    Image(systemName: "questionmark.circle")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(L("OpenCore Boot Theme Guide"))
+                .popover(isPresented: $model.showThemeGuide, arrowEdge: .bottom) {
+                    OpenCoreThemeGuidePopover()
+                }
                 Spacer()
                 if model.bootTheme.choice == .tachibanaSherry {
                     Label("Tachibana Sherry", systemImage: "sparkles")

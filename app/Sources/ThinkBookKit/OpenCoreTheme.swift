@@ -128,6 +128,32 @@ public struct OpenCoreThemeStatus: Equatable, Sendable {
     }
 }
 
+public struct OpenCoreThemeItem: Identifiable, Equatable, Sendable {
+    public enum Category: String, Equatable, Sendable {
+        case builtIn
+        case custom
+    }
+
+    public var id: String { choice.pickerVariant }
+    public let choice: OpenCoreThemeChoice
+    public let category: Category
+    public let title: String
+    public let subtitle: String
+    public let author: String
+    public let license: String
+    public let resolution: String
+    public let icnsCount: Int
+    public let backgroundMode: ThemeBackgroundMode
+    public let backgroundHexRGB: String?
+    public let isLightBackground: Bool
+    public let previewImageURL: URL?
+    public let localFolderURL: URL?
+    public let installedOnEFI: Bool
+    public let inLocalLibrary: Bool
+    public let repoURL: URL?
+    public let highlights: [String]
+}
+
 public enum OpenCoreTheme {
     public static let openCoreNVRAMGuid = "4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14"
     public static let goldenGateVariant = "Acidanthera\\GoldenGate"
@@ -146,7 +172,14 @@ public enum OpenCoreTheme {
     public static let defaultBasePickerAttributes = 17
 
     public static let repoURL = URL(string: "https://github.com/Yangcheng811/Tachibana-Sherry-OpenCore-Theme")!
+    public static let goldenGateRepoURL = URL(string: "https://github.com/acidanthera/OcBinaryData")!
     private static let lastVariantDefaultsKey = "openCoreTheme.lastVariant"
+    private static let localMetadataFileName = ".thinkbook-theme.json"
+
+    public static var localThemesRoot: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ThinkBookToolbox/Themes", isDirectory: true)
+    }
 
     private static let allowedDocNames: Set<String> = [
         "license", "license.txt", "license.md",
@@ -180,6 +213,280 @@ public enum OpenCoreTheme {
             }
         }
         return nil
+    }
+
+    /// Locates a bundled lightweight preview image (`Themes/Previews/<name>.jpg`).
+    public static func bundledPreviewURL(for name: String) -> URL? {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+        if let res = Bundle.main.resourceURL {
+            candidates.append(res.appendingPathComponent("Themes/Previews/\(name).jpg"))
+        }
+        if let exe = Bundle.main.executableURL?.resolvingSymlinksInPath() {
+            let dir = exe.deletingLastPathComponent()
+            candidates.append(dir.appendingPathComponent("ThinkBookToolbox.app/Contents/Resources/Themes/Previews/\(name).jpg"))
+            candidates.append(dir.appendingPathComponent("../Resources/Themes/Previews/\(name).jpg"))
+        }
+        candidates.append(URL(fileURLWithPath: "/Applications/ThinkBookToolbox.app/Contents/Resources/Themes/Previews/\(name).jpg"))
+        candidates.append(URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("assets/Themes/Previews/\(name).jpg"))
+
+        return candidates.map(\.standardizedFileURL).first { fm.fileExists(atPath: $0.path) }
+    }
+
+    /// Loads the highest-resolution CGImage from a `.jpg`/`.png` preview or OpenCanopy `.icns` file.
+    public static func loadPreviewCGImage(at url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let count = CGImageSourceGetCount(source)
+        guard count > 0 else { return nil }
+        var bestIndex = 0
+        var bestPixels = 0
+        for i in 0..<count {
+            if let props = CGImageSourceCopyPropertiesAtIndex(source, i, nil) as? [CFString: Any],
+               let w = props[kCGImagePropertyPixelWidth] as? Int,
+               let h = props[kCGImagePropertyPixelHeight] as? Int,
+               w * h > bestPixels {
+                bestPixels = w * h
+                bestIndex = i
+            }
+        }
+        return CGImageSourceCreateImageAtIndex(source, bestIndex, nil)
+    }
+
+    // MARK: - Local Custom Theme Library & Catalog
+
+    /// Imports a validated OpenCanopy theme directory into the user's local theme library
+    /// (`~/Library/Application Support/ThinkBookToolbox/Themes/<Name>/`), copying only `.icns`
+    /// and license/readme files so the theme immediately appears with preview and can be applied anytime.
+    @discardableResult
+    public static func importToLocalLibrary(
+        from sourceFolder: URL,
+        backgroundMode: ThemeBackgroundMode = .auto,
+        libraryRoot: URL = localThemesRoot
+    ) throws -> OpenCoreThemeItem {
+        let fm = FileManager.default
+        let inspection = try inspectThemeFolder(at: sourceFolder)
+        let cleanName = inspection.sanitizedName
+        guard cleanName.lowercased() != tachibanaSherryName.lowercased() else {
+            throw ShellError(L("TachibanaSherry is reserved for the bundled theme; rename your folder before importing."))
+        }
+
+        try fm.createDirectory(at: libraryRoot, withIntermediateDirectories: true)
+        let dest = libraryRoot.appendingPathComponent(cleanName, isDirectory: true)
+        let temp = libraryRoot.appendingPathComponent(".\(cleanName).tbt-import-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: temp) }
+
+        let copied = try stageFilteredThemeFiles(from: sourceFolder, to: temp)
+        let meta: [String: String] = [
+            "backgroundMode": backgroundMode.rawValue,
+            "sourceName": sourceFolder.lastPathComponent,
+            "importedAt": ISO8601DateFormatter().string(from: Date()),
+        ]
+        if let metaData = try? JSONSerialization.data(withJSONObject: meta, options: [.prettyPrinted, .sortedKeys]) {
+            try metaData.write(to: temp.appendingPathComponent(localMetadataFileName), options: .atomic)
+        }
+
+        if fm.fileExists(atPath: dest.path) {
+            try fm.removeItem(at: dest)
+        }
+        try fm.moveItem(at: temp, to: dest)
+
+        let bgURL = dest.appendingPathComponent("Background.icns")
+        let hasBg = fm.fileExists(atPath: bgURL.path)
+        let sampled = hasBg ? sampleTopLeftBGRA(at: bgURL) : nil
+        let resolvedBGRA = resolveBackgroundColor(mode: backgroundMode, sampledBGRA: sampled)
+        return OpenCoreThemeItem(
+            choice: .custom(name: cleanName),
+            category: .custom,
+            title: cleanName,
+            subtitle: "Custom\\\(cleanName)",
+            author: L("Imported by user"),
+            license: fm.fileExists(atPath: dest.appendingPathComponent("LICENSE").path) ? L("See bundled LICENSE") : L("Custom"),
+            resolution: L("Custom OpenCanopy theme"),
+            icnsCount: copied,
+            backgroundMode: backgroundMode,
+            backgroundHexRGB: hexRGB(fromBGRA: resolvedBGRA),
+            isLightBackground: isLightBGRA(resolvedBGRA),
+            previewImageURL: hasBg ? bgURL : nil,
+            localFolderURL: dest,
+            installedOnEFI: false,
+            inLocalLibrary: true,
+            repoURL: nil,
+            highlights: [
+                L("Stored in local theme library (%ld .icns files).", copied),
+                L("Applies cleanly to EFI/OC/Resources/Image/Custom/%@.", cleanName),
+            ]
+        )
+    }
+
+    public static func updateLocalThemeBackgroundMode(
+        named rawName: String,
+        mode: ThemeBackgroundMode,
+        libraryRoot: URL = localThemesRoot
+    ) throws {
+        let cleanName = sanitizeThemeName(rawName)
+        let dir = libraryRoot.appendingPathComponent(cleanName, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: dir.path) else { return }
+        let metaURL = dir.appendingPathComponent(localMetadataFileName)
+        var dict = (try? Data(contentsOf: metaURL))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] } ?? [:]
+        dict["backgroundMode"] = mode.rawValue
+        let data = try JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: metaURL, options: .atomic)
+    }
+
+    public static func removeLocalTheme(named rawName: String, libraryRoot: URL = localThemesRoot) throws {
+        let cleanName = sanitizeThemeName(rawName)
+        guard !cleanName.isEmpty, cleanName != ".", cleanName != ".." else { return }
+        let target = libraryRoot.appendingPathComponent(cleanName, isDirectory: true).standardizedFileURL
+        let rootStd = libraryRoot.standardizedFileURL
+        guard target.path.hasPrefix(rootStd.path + "/") else { return }
+        if FileManager.default.fileExists(atPath: target.path) {
+            try FileManager.default.removeItem(at: target)
+        }
+    }
+
+    /// Builds the complete theme catalog: built-in GoldenGate & Tachibana Sherry + local library & EFI custom themes.
+    public static func catalog(
+        efi: EFIPartition?,
+        libraryRoot: URL = localThemesRoot
+    ) -> [OpenCoreThemeItem] {
+        let fm = FileManager.default
+        let status = readStatus(efi: efi)
+        let efiCustomRoot = efi?.mountPoint.map {
+            URL(fileURLWithPath: $0).appendingPathComponent("EFI/OC/Resources/Image/Custom", isDirectory: true)
+        }
+
+        let sherryOnEFI = status.installedCustomThemes.contains { $0.lowercased() == tachibanaSherryName.lowercased() }
+
+        var items: [OpenCoreThemeItem] = [
+            OpenCoreThemeItem(
+                choice: .goldenGate,
+                category: .builtIn,
+                title: L("GoldenGate (Default)"),
+                subtitle: goldenGateVariant,
+                author: "Acidanthera (OpenCorePkg)",
+                license: "BSD-3-Clause",
+                resolution: L("Adaptive HiDPI"),
+                icnsCount: 26,
+                backgroundMode: .dark,
+                backgroundHexRGB: "#000000",
+                isLightBackground: false,
+                previewImageURL: bundledPreviewURL(for: "GoldenGate"),
+                localFolderURL: nil,
+                installedOnEFI: true,
+                inLocalLibrary: false,
+                repoURL: goldenGateRepoURL,
+                highlights: [
+                    L("Official OpenCore OpenCanopy default theme shipped with Acidanthera OcBinaryData."),
+                    L("Clean dark-backdrop styling with light boot entry labels (DefaultBackgroundColor 00000000)."),
+                    L("Safe fallback theme whenever you want to restore the stock OpenCore look."),
+                ]
+            ),
+            OpenCoreThemeItem(
+                choice: .tachibanaSherry,
+                category: .builtIn,
+                title: L("Tachibana Sherry"),
+                subtitle: tachibanaSherryVariant,
+                author: "Yangcheng811 · upstream: ylhcq",
+                license: "GPL-3.0",
+                resolution: "2560×1600 (16:10 HiDPI)",
+                icnsCount: 29,
+                backgroundMode: .light,
+                backgroundHexRGB: "#EEF4FB",
+                isLightBackground: true,
+                previewImageURL: bundledPreviewURL(for: "TachibanaSherry"),
+                localFolderURL: bundledTachibanaSherryURL(),
+                installedOnEFI: sherryOnEFI,
+                inLocalLibrary: false,
+                repoURL: repoURL,
+                highlights: [
+                    L("Native 2560×1600 (16:10 HiDPI) artwork adapted specifically for ThinkBook 16p macOS boot."),
+                    L("Complete set of 29 HiDPI .icns icons including custom Apple, Windows, Linux & ResetNVRAM flavour icons."),
+                    L("Automatically sets #EEF4FB light background (FBF4EE00) so OpenCanopy renders crisp dark labels without flicker."),
+                    L("Independently licensed under GPL-3.0 (upstream GRUB theme by ylhcq; character Tachibana Sherry © Acacia)."),
+                ]
+            ),
+        ]
+
+        // Collect custom themes from local library + mounted EFI Custom/
+        var customNames = Set<String>()
+        var localDirs: [String: URL] = [:]
+        if let entries = try? fm.contentsOfDirectory(at: libraryRoot, includingPropertiesForKeys: [.isDirectoryKey]) {
+            for e in entries {
+                let isDir = (try? e.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                guard isDir, !e.lastPathComponent.hasPrefix("."),
+                      e.lastPathComponent.lowercased() != tachibanaSherryName.lowercased(),
+                      countICNS(in: e) > 0 else { continue }
+                customNames.insert(e.lastPathComponent)
+                localDirs[e.lastPathComponent] = e
+            }
+        }
+        var efiDirs: [String: URL] = [:]
+        if let efiCustomRoot {
+            for name in status.extraCustomThemes {
+                let dir = efiCustomRoot.appendingPathComponent(name, isDirectory: true)
+                customNames.insert(name)
+                efiDirs[name] = dir
+            }
+        }
+
+        for name in customNames.sorted(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }) {
+            let localDir = localDirs[name]
+            let efiDir = efiDirs[name]
+            guard let inspectDir = localDir ?? efiDir else { continue }
+            let icns = countICNS(in: inspectDir)
+            let bgURL = inspectDir.appendingPathComponent("Background.icns")
+            let hasBg = fm.fileExists(atPath: bgURL.path)
+            let sampled = hasBg ? sampleTopLeftBGRA(at: bgURL) : nil
+
+            let savedMode: ThemeBackgroundMode = {
+                guard let localDir else { return .auto }
+                let metaURL = localDir.appendingPathComponent(localMetadataFileName)
+                guard let data = try? Data(contentsOf: metaURL),
+                      let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+                      let raw = dict["backgroundMode"],
+                      let parsed = ThemeBackgroundMode(rawValue: raw) else { return .auto }
+                return parsed
+            }()
+
+            let resolvedBGRA = resolveBackgroundColor(mode: savedMode, sampledBGRA: sampled)
+            let hasLicense = fm.fileExists(atPath: inspectDir.appendingPathComponent("LICENSE").path)
+            var highlights: [String] = []
+            if localDir != nil && efiDir != nil {
+                highlights.append(L("Available in both local library and EFI partition (%ld .icns files).", icns))
+            } else if localDir != nil {
+                highlights.append(L("Stored in local theme library (%ld .icns files); click Apply to install onto EFI.", icns))
+            } else {
+                highlights.append(L("Detected directly on EFI/OC/Resources/Image/Custom/%@ (%ld .icns files).", name, icns))
+            }
+            if hasBg, let hex = hexRGB(fromBGRA: resolvedBGRA) {
+                highlights.append(L("Background %@ (%@ text contrast).", hex, isLightBGRA(resolvedBGRA) ? L("Dark labels") : L("Light labels")))
+            } else {
+                highlights.append(L("No Background.icns found; uses solid background color."))
+            }
+
+            items.append(OpenCoreThemeItem(
+                choice: .custom(name: name),
+                category: .custom,
+                title: name,
+                subtitle: "Custom\\\(name)",
+                author: L("User Custom Theme"),
+                license: hasLicense ? L("See bundled LICENSE") : L("Custom"),
+                resolution: hasBg ? L("Custom Background.icns") : L("Icons only"),
+                icnsCount: icns,
+                backgroundMode: savedMode,
+                backgroundHexRGB: hexRGB(fromBGRA: resolvedBGRA),
+                isLightBackground: isLightBGRA(resolvedBGRA),
+                previewImageURL: hasBg ? bgURL : nil,
+                localFolderURL: localDir,
+                installedOnEFI: efiDir != nil,
+                inLocalLibrary: localDir != nil,
+                repoURL: nil,
+                highlights: highlights
+            ))
+        }
+
+        return items
     }
 
     // MARK: - Reading Status
