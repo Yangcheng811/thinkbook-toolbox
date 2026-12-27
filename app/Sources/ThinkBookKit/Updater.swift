@@ -16,24 +16,29 @@ public struct AppRelease: Equatable, Sendable {
     public let version: String
     public let notes: String
     public let isPrerelease: Bool
+    public let dmgSize: Int64
     let dmgURL: URL
     let sha256URL: URL
 
-    public init(version: String, notes: String, isPrerelease: Bool = false, dmgURL: URL, sha256URL: URL) {
+    public init(version: String, notes: String, isPrerelease: Bool = false, dmgSize: Int64 = 0, dmgURL: URL, sha256URL: URL) {
         self.version = version
         self.notes = notes
         self.isPrerelease = isPrerelease
+        self.dmgSize = dmgSize
         self.dmgURL = dmgURL
         self.sha256URL = sha256URL
     }
 }
 
-public enum UpdateError: Error, CustomStringConvertible {
+public enum UpdateError: Error, Equatable, CustomStringConvertible {
     case badResponse(String)
     case noAsset
     case hashMismatch
     case badApp(String)
     case cannotWrite(String)
+    case cancelled
+    case downloadTimedOut
+    case downloadFailed(String)
 
     public var description: String {
         switch self {
@@ -42,6 +47,11 @@ public enum UpdateError: Error, CustomStringConvertible {
         case .hashMismatch: return L("The download is damaged (SHA-256 mismatch). Nothing was installed.")
         case .badApp(let why): return L("The downloaded app failed a check (%@). Nothing was installed.", why)
         case .cannotWrite(let path): return L("Can't replace the app in %@. Move ThinkBook 16p G6 Toolbox to Applications, or update it from the DMG by hand.", path)
+        case .cancelled: return L("Update download cancelled. Nothing was installed.")
+        case .downloadTimedOut:
+            return L("Update download timed out or stalled. Check your network/proxy and try again, or download the DMG manually from GitHub Releases.")
+        case .downloadFailed(let why):
+            return L("Update download failed (%@). Check your network/proxy and try again.", why)
         }
     }
 }
@@ -117,16 +127,19 @@ public enum Updater {
             if !includeBetas && isPre { continue }
             guard isNewer(version, than: currentVersion) else { continue }
             let assets = item["assets"] as? [[String: Any]] ?? []
-            func asset(_ name: String) -> URL? {
+            func assetDict(_ name: String) -> [String: Any]? {
                 assets.first { $0["name"] as? String == name }
-                    .flatMap { $0["browser_download_url"] as? String }.flatMap(URL.init(string:))
             }
-            guard let dmg = asset("ThinkBookToolbox-\(version).dmg"),
-                  let sha = asset("ThinkBookToolbox-\(version).dmg.sha256") else { continue }
+            guard let dmgAsset = assetDict("ThinkBookToolbox-\(version).dmg"),
+                  let dmg = (dmgAsset["browser_download_url"] as? String).flatMap(URL.init(string:)),
+                  let shaAsset = assetDict("ThinkBookToolbox-\(version).dmg.sha256"),
+                  let sha = (shaAsset["browser_download_url"] as? String).flatMap(URL.init(string:)) else { continue }
+            let dmgSize = (dmgAsset["size"] as? NSNumber)?.int64Value ?? 0
             let candidate = AppRelease(
                 version: version,
                 notes: item["body"] as? String ?? "",
                 isPrerelease: isPre,
+                dmgSize: dmgSize,
                 dmgURL: dmg,
                 sha256URL: sha
             )
@@ -175,13 +188,15 @@ public enum Updater {
         let isPre = (json["prerelease"] as? Bool) == true || isPrereleaseVersion(version)
         guard !isPre, isNewer(version, than: currentVersion) else { return nil }
         let assets = json["assets"] as? [[String: Any]] ?? []
-        func asset(_ name: String) -> URL? {
+        func assetDict(_ name: String) -> [String: Any]? {
             assets.first { $0["name"] as? String == name }
-                .flatMap { $0["browser_download_url"] as? String }.flatMap(URL.init(string:))
         }
-        guard let dmg = asset("ThinkBookToolbox-\(version).dmg"),
-              let sha = asset("ThinkBookToolbox-\(version).dmg.sha256") else { throw UpdateError.noAsset }
-        return AppRelease(version: version, notes: json["body"] as? String ?? "", isPrerelease: false, dmgURL: dmg, sha256URL: sha)
+        guard let dmgAsset = assetDict("ThinkBookToolbox-\(version).dmg"),
+              let dmg = (dmgAsset["browser_download_url"] as? String).flatMap(URL.init(string:)),
+              let shaAsset = assetDict("ThinkBookToolbox-\(version).dmg.sha256"),
+              let sha = (shaAsset["browser_download_url"] as? String).flatMap(URL.init(string:)) else { throw UpdateError.noAsset }
+        let dmgSize = (dmgAsset["size"] as? NSNumber)?.int64Value ?? 0
+        return AppRelease(version: version, notes: json["body"] as? String ?? "", isPrerelease: false, dmgSize: dmgSize, dmgURL: dmg, sha256URL: sha)
     }
 
     /// Zero-rate-limit fallback using github.com/releases/latest redirect (stable) or releases.atom
@@ -314,9 +329,29 @@ public enum Updater {
         return parseAtomEntries(xml).first { $0.tag == tag }?.notes ?? ""
     }
 
+    private static func mapDownloadError(_ error: Error) -> UpdateError {
+        if let e = error as? UpdateError { return e }
+        if let de = error as? DownloadError {
+            switch de {
+            case .cancelled: return .cancelled
+            case .stalled, .timedOut: return .downloadTimedOut
+            case .httpError(let code): return .downloadFailed("HTTP \(code)")
+            case .networkError(let why): return .downloadFailed(why)
+            }
+        }
+        return .downloadFailed(error.localizedDescription)
+    }
+
     /// Downloads, checks and stages the update, then starts the swap-and-relaunch helper.
     /// The caller must quit the app right after this returns. `step` reports progress text.
-    public static func install(_ r: AppRelease, step: @escaping @Sendable (String) -> Void) async throws {
+    public static func install(
+        _ r: AppRelease,
+        cancelToken: DownloadCancelToken? = nil,
+        policy: DownloadPolicy = .defaultArchive,
+        progress: (@Sendable (DownloadProgress) -> Void)? = nil,
+        onDownloadFinished: (@Sendable () -> Void)? = nil,
+        step: @escaping @Sendable (String) -> Void
+    ) async throws {
         let fm = FileManager.default
         let target = Bundle.main.bundleURL                       // e.g. /Applications/ThinkBookToolbox.app
         let parent = target.deletingLastPathComponent()
@@ -326,14 +361,37 @@ public enum Updater {
 
         let work = fm.temporaryDirectory.appendingPathComponent("ThinkBookToolbox-update-\(UUID().uuidString)")
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        var launchedSwap = false
+        defer { if !launchedSwap { try? fm.removeItem(at: work) } }
 
-        // 1. Download
+        // 1. Download (with connect timeout, stall watchdog, total timeout, live progress & cancel support)
         step(L("Downloading %@…", r.version))
         let dmg = work.appendingPathComponent("ThinkBookToolbox-\(r.version).dmg")
-        let (tmpDMG, dmgResp) = try await URLSession.shared.download(from: r.dmgURL)
-        guard (dmgResp as? HTTPURLResponse)?.statusCode == 200 else { throw UpdateError.badResponse("DMG download failed") }
-        try fm.moveItem(at: tmpDMG, to: dmg)
-        let (shaData, _) = try await URLSession.shared.data(from: r.sha256URL)
+        let shaFile = work.appendingPathComponent("ThinkBookToolbox-\(r.version).dmg.sha256")
+        do {
+            try await NetworkDownloader.downloadFile(
+                from: r.dmgURL,
+                to: dmg,
+                expectedSizeHint: r.dmgSize > 0 ? r.dmgSize : nil,
+                policy: policy,
+                cancelToken: cancelToken,
+                onProgress: progress,
+                onRetry: { attempt, total, reason in
+                    step(L("Download interrupted (%@); retrying (%ld/%ld)…", reason, attempt, total))
+                }
+            )
+            try await NetworkDownloader.downloadFile(
+                from: r.sha256URL,
+                to: shaFile,
+                policy: .smallMetadata,
+                cancelToken: cancelToken
+            )
+        } catch {
+            throw mapDownloadError(error)
+        }
+        if cancelToken?.isCancelled == true { throw UpdateError.cancelled }
+        onDownloadFinished?()
+        let shaData = try Data(contentsOf: shaFile)
 
         // 2. Hash
         step(L("Checking the download…"))
@@ -383,5 +441,6 @@ public enum Updater {
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = [script.path, String(ProcessInfo.processInfo.processIdentifier), target.path, staged.path, work.path]
         try p.run()   // keeps running after we quit (reparented to launchd)
+        launchedSwap = true
     }
 }

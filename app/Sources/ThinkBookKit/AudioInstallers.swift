@@ -17,8 +17,10 @@ func download(_ repo: String, commit: String, into dir: URL, log: Log) throws ->
     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
     let zip = dir.appendingPathComponent("source.zip")
     log(L("Downloading %@ @ %@…", repo, String(commit.prefix(7))))
-    try Shell.run("/usr/bin/curl", ["-fsSL", "--retry", "2", "-o", zip.path,
-                                    "https://codeload.github.com/pandariayu/\(repo)/zip/\(commit)"])
+    guard let url = URL(string: "https://codeload.github.com/pandariayu/\(repo)/zip/\(commit)") else {
+        throw ShellError(L("Invalid download URL"))
+    }
+    try NetworkDownloader.downloadFileSync(from: url, to: zip, policy: .defaultArchive)
     try Shell.run("/usr/bin/ditto", ["-x", "-k", zip.path, dir.path])
     let root = dir.appendingPathComponent("\(repo)-\(commit)")
     guard fm.fileExists(atPath: root.path) else { throw ShellError(L("Unexpected archive layout")) }

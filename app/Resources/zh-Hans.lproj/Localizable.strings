@@ -705,3 +705,21 @@
 "Imported themes are saved to your local theme library so you can preview them in the list and apply them to EFI with one click." = "导入后的主题会保存到本地主题库，立刻在左侧列表显示实时壁纸缩略图与详情，随时一键应用到 EFI。";
 "Add to Theme Library" = "添加到主题库";
 "Not specified" = "未指定";
+
+/* Download Progress, Timeout & Cancellation */
+"Connecting…" = "正在连接…";
+"Downloading…" = "正在下载…";
+"Cancelling…" = "正在取消…";
+"Cancelling download…" = "正在取消下载…";
+"Download cancelled. Nothing was changed." = "已取消下载，未做任何修改。";
+"Download stalled (no progress for %lds)" = "下载断流（持续 %ld 秒无进度）";
+"Download timed out (%lds)" = "下载超时（超过 %ld 秒）";
+"Download interrupted (%@); retrying (%ld/%ld)…" = "下载中断（%1$@），正在重试（%2$ld/%3$ld）…";
+"Download timed out or stalled. Check your network/proxy and try again, or switch to Local Archive to install a manually downloaded EFI .zip." = "在线下载超时或断流。请检查网络或代理设置后重试，或切换为“本地文件”安装手动下载的 EFI 压缩包。";
+"Download failed (%@). Check your network/proxy and try again, or switch to Local Archive." = "下载失败（%@）。请检查网络或代理设置后重试，或切换为“本地文件”安装。";
+"EFI Download Failed" = "EFI 下载失败";
+"Switch to Local Archive" = "改用本地文件";
+"Update download cancelled. Nothing was installed." = "已取消更新下载，未做任何安装。";
+"Update download timed out or stalled. Check your network/proxy and try again, or download the DMG manually from GitHub Releases." = "更新下载超时或断流。请检查网络或代理设置后重试，或前往 GitHub Releases 手动下载 DMG 安装。";
+"Update download failed (%@). Check your network/proxy and try again." = "更新下载失败（%@）。请检查网络或代理设置后重试。";
+"Invalid download URL" = "无效的下载地址";

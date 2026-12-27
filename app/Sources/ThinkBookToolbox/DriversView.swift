@@ -35,9 +35,14 @@ final class DriversModel: ObservableObject {
     @Published var simpleHDA: URL?
     @Published var prepared: SpeakerInstaller.Prepared?
     @Published var busy: String?
+    @Published var downloadProgress: DownloadProgress?
+    @Published var canCancelBusy = false
+    @Published var cancellingBusy = false
+    @Published var downloadErrorAlert: String?
     @Published var log: [String] = []
     @Published var error: String?
     @Published var copiedReport = false
+    private var activeCancelToken: DownloadCancelToken?
 
     // G6 ADR OpenCore EFI Auto-Updater & Local Verifier state
     @Published var efiSource: EFISourceMode = .online
@@ -267,12 +272,42 @@ final class DriversModel: ObservableObject {
     func applyEFIUpdate() {
         guard let release = selectedRelease, let targetEFI = efi else { return }
         let backupBox = Box<URL>()
-        perform(L("Update OpenCore EFI to %@", release.tag)) { log in
-            backupBox.value = try EFIUpdater.install(release, onto: targetEFI, log: log)
+        let token = DownloadCancelToken()
+        activeCancelToken = token
+        canCancelBusy = true
+        cancellingBusy = false
+        downloadProgress = DownloadProgress(bytesReceived: 0, expectedBytes: release.zipSize > 0 ? release.zipSize : nil)
+        perform(L("Update OpenCore EFI to %@", release.tag), cancelToken: token) { [weak self] log in
+            backupBox.value = try EFIUpdater.install(
+                release,
+                onto: targetEFI,
+                cancelToken: token,
+                progress: { [weak self] prog in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.activeCancelToken === token else { return }
+                        self.downloadProgress = prog
+                    }
+                },
+                onDownloadFinished: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.activeCancelToken === token else { return }
+                        self.canCancelBusy = false
+                        self.downloadProgress = nil
+                    }
+                },
+                log: log
+            )
         } then: { [weak self] in
             self?.lastBackupURL = backupBox.value
             self?.refresh()
         }
+    }
+
+    func cancelCurrentOperation() {
+        guard canCancelBusy, !cancellingBusy, let token = activeCancelToken else { return }
+        cancellingBusy = true
+        log.append(L("Cancelling download…"))
+        token.cancel()
     }
 
     func chooseLocalEFIArchive() {
@@ -420,22 +455,49 @@ final class DriversModel: ObservableObject {
 
     /// Runs `work` off the main thread, streaming its log lines into the window, and restores
     /// focus to the Drivers window after administrator authentication prompts close.
-    func perform(_ title: String, _ work: @escaping @Sendable (@escaping Log) throws -> Void,
+    func perform(_ title: String, cancelToken: DownloadCancelToken? = nil,
+                 _ work: @escaping @Sendable (@escaping Log) throws -> Void,
                  then: (@MainActor () -> Void)? = nil) {
         let originWindow = NSApp.keyWindow
         busy = title; error = nil
+        if cancelToken == nil {
+            activeCancelToken = nil
+            canCancelBusy = false
+            cancellingBusy = false
+            downloadProgress = nil
+        }
         log.append("▶︎ " + title)
         let sink: Log = { line in Task { @MainActor [weak self] in self?.log.append(line) } }
         Task { @MainActor [weak self] in
             defer { WindowFocus.restore(preferring: originWindow) }
-            let failure: String? = await Task.detached {
-                do { try work(sink); return nil } catch { return "\(error)" }
+            let result: Result<Void, Error> = await Task.detached {
+                do { try work(sink); return .success(()) } catch { return .failure(error) }
             }.value
             guard let self else { return }
-            if let failure { self.error = failure; self.log.append("✖︎ \(failure)") }
+            self.activeCancelToken = nil
+            self.canCancelBusy = false
+            self.cancellingBusy = false
+            self.downloadProgress = nil
             self.busy = nil
-            self.refresh()
-            if failure == nil { then?() }
+            switch result {
+            case .success:
+                self.refresh()
+                then?()
+            case .failure(let err):
+                let isCancelled = (err as? EFIUpdateError) == .cancelled || (err as? DownloadError) == .cancelled
+                if isCancelled {
+                    self.error = nil
+                    self.log.append("◼︎ \(err)")
+                } else {
+                    let msg = "\(err)"
+                    self.error = msg
+                    self.log.append("✖︎ \(msg)")
+                    if let efiErr = err as? EFIUpdateError, efiErr.isDownloadError {
+                        self.downloadErrorAlert = msg
+                    }
+                }
+                self.refresh()
+            }
         }
     }
 
@@ -493,25 +555,32 @@ struct DriversView: View {
     @StateObject private var model = DriversModel()
 
     var body: some View {
-        Form {
-            if model.g6.isG6ADR {
-                g6OverviewSection
-                g6EFISection
-                g6BootThemeSection
-                if !model.log.isEmpty || model.error != nil {
+        VStack(spacing: 0) {
+            if let b = model.busy, model.canCancelBusy || model.downloadProgress != nil {
+                activeDownloadBanner(title: b)
+                Divider()
+            }
+            Form {
+                if model.g6.isG6ADR {
+                    g6OverviewSection
+                    g6EFISection
+                    g6BootThemeSection
+                    if !model.log.isEmpty || model.error != nil {
+                        logSection
+                    }
+                    g6GraphicsSection
+                    g6WirelessSection
+                    g6AudioSection
+                    g6PlatformSection
+                } else {
+                    speakersSection
+                    micSection
                     logSection
                 }
-                g6GraphicsSection
-                g6WirelessSection
-                g6AudioSection
-                g6PlatformSection
-            } else {
-                speakersSection
-                micSection
-                logSection
             }
+            .formStyle(.grouped)
+            .disabled(model.busy != nil)
         }
-        .formStyle(.grouped)
         .frame(minWidth: 620, idealWidth: 680, minHeight: 640, idealHeight: 840)
         .onAppear {
             model.refresh()
@@ -519,7 +588,6 @@ struct DriversView: View {
                 model.checkEFIUpdates()
             }
         }
-        .disabled(model.busy != nil)
         .alert(L("Auto-Update OpenCore EFI?"), isPresented: $model.confirmEFIUpdate) {
             Button(L("Cancel"), role: .cancel) {}
             Button(L("Update EFI Now")) { model.applyEFIUpdate() }
@@ -538,10 +606,39 @@ struct DriversView: View {
                        String(v.actualSHA256.prefix(12)), v.fileName, efi.title))
             }
         }
+        .alert(
+            L("EFI Download Failed"),
+            isPresented: Binding(
+                get: { model.downloadErrorAlert != nil },
+                set: { if !$0 { model.downloadErrorAlert = nil } }
+            )
+        ) {
+            Button(L("Switch to Local Archive")) {
+                model.efiSource = .local
+                model.downloadErrorAlert = nil
+            }
+            Button(L("OK"), role: .cancel) {
+                model.downloadErrorAlert = nil
+            }
+        } message: {
+            Text(model.downloadErrorAlert ?? "")
+        }
         .toolbar {
             if let b = model.busy {
                 ToolbarItem(placement: .status) {
-                    HStack(spacing: 6) { ProgressView().controlSize(.small); Text(b).font(.callout) }
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        if let pct = model.downloadProgress?.percent, model.downloadProgress?.bytesReceived ?? 0 > 0 {
+                            Text("\(b) (\(pct)%)").font(.callout).monospacedDigit()
+                        } else {
+                            Text(b).font(.callout)
+                        }
+                        if model.canCancelBusy {
+                            Button(model.cancellingBusy ? L("Cancelling…") : L("Cancel"), action: model.cancelCurrentOperation)
+                                .controlSize(.small)
+                                .disabled(model.cancellingBusy)
+                        }
+                    }
                 }
             }
             if model.g6.isG6ADR {
@@ -563,6 +660,45 @@ struct DriversView: View {
     }
 
     // MARK: ThinkBook 16p 2025 (G6 ADR · 21U0)
+
+    private func activeDownloadBanner(title: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text(title)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                Spacer()
+                if model.cancellingBusy {
+                    Text("Cancelling…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if let prog = model.downloadProgress, prog.bytesReceived > 0 {
+                    Text(prog.formattedSummary)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Connecting…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if model.canCancelBusy {
+                    Button(model.cancellingBusy ? L("Cancelling…") : L("Cancel"), action: model.cancelCurrentOperation)
+                        .controlSize(.small)
+                        .disabled(model.cancellingBusy)
+                }
+            }
+            if let fraction = model.downloadProgress?.fraction, (model.downloadProgress?.bytesReceived ?? 0) > 0 {
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
+            } else {
+                ProgressView()
+                    .progressViewStyle(.linear)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
 
     private var g6OverviewSection: some View {
         Section {

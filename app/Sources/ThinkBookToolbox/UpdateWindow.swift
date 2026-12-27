@@ -71,16 +71,44 @@ struct UpdateView: View {
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
             }
 
+            if model.updating {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let fraction = model.updateProgress?.fraction, (model.updateProgress?.bytesReceived ?? 0) > 0 {
+                        ProgressView(value: fraction)
+                            .progressViewStyle(.linear)
+                    } else {
+                        ProgressView()
+                            .progressViewStyle(.linear)
+                    }
+                    HStack {
+                        Text(model.updateStatus ?? L("Downloading…"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(2)
+                        Spacer()
+                    }
+                }
+            }
+
             HStack {
-                if model.update != nil, let s = model.updateStatus {
-                    if model.updating { ProgressView().controlSize(.small) }
-                    Text(s).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                if !model.updating, model.update != nil, let s = model.updateStatus {
+                    Text(s)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 if model.update != nil {
-                    Button("Later") { model.dismissUpdate(); UpdateWindow.shared.close() }
-                        .glassButtonStyle()
-                        .disabled(model.updating)
+                    if model.updating && model.canCancelUpdate {
+                        Button(model.cancellingUpdate ? L("Cancelling…") : L("Cancel"), action: model.cancelUpdate)
+                            .glassButtonStyle()
+                            .disabled(model.cancellingUpdate)
+                    } else {
+                        Button("Later") { model.dismissUpdate(); UpdateWindow.shared.close() }
+                            .glassButtonStyle()
+                            .disabled(model.updating)
+                    }
                     Button("Download & Update", action: model.installUpdate)
                         .glassButtonStyle(prominent: true)
                         .keyboardShortcut(.defaultAction)

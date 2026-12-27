@@ -123,7 +123,11 @@ final class ToolboxModel: ObservableObject {
 
     @Published private(set) var update: AppRelease?
     @Published private(set) var updateStatus: String?
+    @Published private(set) var updateProgress: DownloadProgress?
     @Published private(set) var updating = false
+    @Published private(set) var canCancelUpdate = false
+    @Published private(set) var cancellingUpdate = false
+    private var updateCancelToken: DownloadCancelToken?
     @Published var autoCheckAppUpdates: Bool = Updater.autoCheckEnabled {
         didSet { Updater.autoCheckEnabled = autoCheckAppUpdates }
     }
@@ -371,10 +375,42 @@ final class ToolboxModel: ObservableObject {
 
     func installUpdate() {
         guard let r = update, !updating else { return }
+        let token = DownloadCancelToken()
+        updateCancelToken = token
         updating = true
+        canCancelUpdate = true
+        cancellingUpdate = false
+        updateProgress = DownloadProgress(bytesReceived: 0, expectedBytes: r.dmgSize > 0 ? r.dmgSize : nil)
+        updateStatus = L("Downloading %@…", r.version)
         Task { @MainActor in
+            defer {
+                self.updateCancelToken = nil
+                self.canCancelUpdate = false
+                self.cancellingUpdate = false
+                self.updateProgress = nil
+            }
             do {
-                try await Updater.install(r) { s in Task { @MainActor [weak self] in self?.updateStatus = s } }
+                try await Updater.install(
+                    r,
+                    cancelToken: token,
+                    progress: { [weak self] prog in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.updateCancelToken === token else { return }
+                            self.updateProgress = prog
+                            if prog.bytesReceived > 0 {
+                                self.updateStatus = L("Downloading %@ (%@)…", r.version, prog.formattedSummary)
+                            }
+                        }
+                    },
+                    onDownloadFinished: { [weak self] in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.updateCancelToken === token else { return }
+                            self.canCancelUpdate = false
+                            self.updateProgress = nil
+                        }
+                    },
+                    step: { s in Task { @MainActor [weak self] in self?.updateStatus = s } }
+                )
                 updateStatus = L("Restarting…")
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 NSApplication.shared.terminate(nil)
@@ -383,6 +419,13 @@ final class ToolboxModel: ObservableObject {
                 updateStatus = "\(error)"
             }
         }
+    }
+
+    func cancelUpdate() {
+        guard updating, canCancelUpdate, !cancellingUpdate, let token = updateCancelToken else { return }
+        cancellingUpdate = true
+        updateStatus = L("Cancelling…")
+        token.cancel()
     }
 
     /// "Later": don't pop up again for this version until the next launch (the version label in

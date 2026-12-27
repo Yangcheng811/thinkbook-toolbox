@@ -175,7 +175,7 @@ public struct VerboseBootStatus: Equatable, Sendable {
     }
 }
 
-public enum EFIUpdateError: Error, CustomStringConvertible {
+public enum EFIUpdateError: Error, Equatable, CustomStringConvertible {
     case badResponse(String)
     case noRelease(EFIChannel)
     case missingChecksum
@@ -183,6 +183,16 @@ public enum EFIUpdateError: Error, CustomStringConvertible {
     case invalidArchive(String)
     case missingEFI
     case mountFailed(String)
+    case cancelled
+    case downloadTimedOut
+    case downloadFailed(String)
+
+    public var isDownloadError: Bool {
+        switch self {
+        case .downloadTimedOut, .downloadFailed: return true
+        default: return false
+        }
+    }
 
     public var description: String {
         switch self {
@@ -193,6 +203,11 @@ public enum EFIUpdateError: Error, CustomStringConvertible {
         case .invalidArchive(let why): return L("EFI archive failed validation (%@). Nothing was changed.", why)
         case .missingEFI: return L("No EFI partition selected.")
         case .mountFailed(let why): return L("Could not mount EFI partition (%@).", why)
+        case .cancelled: return L("Download cancelled. Nothing was changed.")
+        case .downloadTimedOut:
+            return L("Download timed out or stalled. Check your network/proxy and try again, or switch to Local Archive to install a manually downloaded EFI .zip.")
+        case .downloadFailed(let why):
+            return L("Download failed (%@). Check your network/proxy and try again, or switch to Local Archive.", why)
         }
     }
 }
@@ -1131,21 +1146,53 @@ public enum EFIUpdater {
     echo "Replaced EFI/BOOT and EFI/OC safely."
     """#
 
+    private static func mapDownloadError(_ error: Error) -> EFIUpdateError {
+        if let e = error as? EFIUpdateError { return e }
+        if let de = error as? DownloadError {
+            switch de {
+            case .cancelled: return .cancelled
+            case .stalled, .timedOut: return .downloadTimedOut
+            case .httpError(let code): return .downloadFailed("HTTP \(code)")
+            case .networkError(let why): return .downloadFailed(why)
+            }
+        }
+        return .downloadFailed(error.localizedDescription)
+    }
+
     /// Downloads an online GitHub Release (latest or previous version), strictly verifies SHA-256,
     /// validates EFI structure, preserves SMBIOS, backs up existing EFI, and installs atomically.
     @discardableResult
-    public static func install(_ release: EFIRelease, onto initialEFI: EFIPartition, log: @escaping Log) throws -> URL {
+    public static func install(
+        _ release: EFIRelease,
+        onto initialEFI: EFIPartition,
+        cancelToken: DownloadCancelToken? = nil,
+        policy: DownloadPolicy = .defaultArchive,
+        progress: (@Sendable (DownloadProgress) -> Void)? = nil,
+        onDownloadFinished: (@Sendable () -> Void)? = nil,
+        log: @escaping Log
+    ) throws -> URL {
         let fm = FileManager.default
         let work = workDir("efi-update")
         try? fm.removeItem(at: work)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: work) }
 
+        if cancelToken?.isCancelled == true { throw EFIUpdateError.cancelled }
+
         // Resolve mandatory expected SHA-256 (ZIP digest and/or deterministic EFI Tree SHA-256)
         var expectedZipSHA = release.expectedSHA256
         if expectedZipSHA == nil, let shaURL = release.sha256AssetURL {
             let shaFile = work.appendingPathComponent("release.sha256")
-            try Shell.run("/usr/bin/curl", ["-fsSL", "--retry", "2", "--connect-timeout", "20", "-o", shaFile.path, shaURL.absoluteString])
+            do {
+                try NetworkDownloader.downloadFileSync(
+                    from: shaURL,
+                    to: shaFile,
+                    policy: .smallMetadata,
+                    cancelToken: cancelToken
+                )
+            } catch {
+                throw mapDownloadError(error)
+            }
             if let text = try? String(contentsOf: shaFile, encoding: .utf8) {
                 expectedZipSHA = parseSHA256(text)
             }
@@ -1155,13 +1202,32 @@ public enum EFIUpdater {
             throw EFIUpdateError.missingChecksum
         }
 
+        if cancelToken?.isCancelled == true { throw EFIUpdateError.cancelled }
+
         let zipPath = work.appendingPathComponent(release.zipName)
         if release.zipSize > 0 {
             log(L("Downloading %@ (%@)…", release.tag, ByteCountFormatter.string(fromByteCount: release.zipSize, countStyle: .file)))
         } else {
             log(L("Downloading %@…", release.tag))
         }
-        try Shell.run("/usr/bin/curl", ["-fsSL", "--retry", "2", "--connect-timeout", "20", "-o", zipPath.path, release.zipURL.absoluteString])
+        do {
+            try NetworkDownloader.downloadFileSync(
+                from: release.zipURL,
+                to: zipPath,
+                expectedSizeHint: release.zipSize > 0 ? release.zipSize : nil,
+                policy: policy,
+                cancelToken: cancelToken,
+                onProgress: progress,
+                onRetry: { attempt, total, reason in
+                    log(L("Download interrupted (%@); retrying (%ld/%ld)…", reason, attempt, total))
+                }
+            )
+        } catch {
+            throw mapDownloadError(error)
+        }
+
+        if cancelToken?.isCancelled == true { throw EFIUpdateError.cancelled }
+        onDownloadFinished?()
 
         return try verifyAndInstallZip(
             zipPath: zipPath,
