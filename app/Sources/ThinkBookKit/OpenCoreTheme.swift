@@ -156,6 +156,7 @@ public struct OpenCoreThemeItem: Identifiable, Equatable, Sendable {
 
 public enum OpenCoreTheme {
     public static let openCoreNVRAMGuid = "4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14"
+    public static let openCoreVendorNVRAMGuid = "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102"
     public static let goldenGateVariant = "Acidanthera\\GoldenGate"
     public static let tachibanaSherryName = "TachibanaSherry"
     public static let tachibanaSherryVariant = "Custom\\TachibanaSherry"
@@ -547,6 +548,71 @@ public enum OpenCoreTheme {
 
     // MARK: - Reading Status
 
+    /// Reads the effective OpenCanopy background color following `OpenCore.efi` precedence:
+    /// `4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:background-color` first, then
+    /// `4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14:DefaultBackgroundColor`.
+    public static func readBackgroundColor(from config: [String: Any]) -> Data? {
+        guard let nvAdd = (config["NVRAM"] as? [String: Any])?["Add"] as? [String: Any] else { return nil }
+        if let vendor = nvAdd[openCoreVendorNVRAMGuid] as? [String: Any],
+           let bg = vendor["background-color"] as? Data, !bg.isEmpty {
+            return bg
+        }
+        if let ui = nvAdd[openCoreNVRAMGuid] as? [String: Any],
+           let bg = ui["DefaultBackgroundColor"] as? Data, !bg.isEmpty {
+            return bg
+        }
+        return nil
+    }
+
+    /// Resolves the intended custom-theme background color to preserve across EFI upgrades.
+    /// Avoids letting a stale stock `00000000` in `4D1FDA02:background-color` clobber an
+    /// explicit non-zero `4D1EDE05:DefaultBackgroundColor` from older configs.
+    public static func preservedBackgroundColor(from config: [String: Any]) -> Data? {
+        guard let nvAdd = (config["NVRAM"] as? [String: Any])?["Add"] as? [String: Any] else { return nil }
+        let vendorBg = ((nvAdd[openCoreVendorNVRAMGuid] as? [String: Any])?["background-color"] as? Data).flatMap { $0.isEmpty ? nil : $0 }
+        let defaultBg = ((nvAdd[openCoreNVRAMGuid] as? [String: Any])?["DefaultBackgroundColor"] as? Data).flatMap { $0.isEmpty ? nil : $0 }
+        if let vendorBg, vendorBg != darkBackgroundColor {
+            return vendorBg
+        }
+        if let defaultBg, defaultBg != darkBackgroundColor {
+            return defaultBg
+        }
+        return vendorBg ?? defaultBg
+    }
+
+    /// Writes `backgroundColor` to both `4D1EDE05:DefaultBackgroundColor` and
+    /// `4D1FDA02:background-color` and ensures both keys are listed in `NVRAM -> Delete`
+    /// so OpenCore overwrites any cached NVRAM value on reboot.
+    public static func writeBackgroundColor(_ backgroundColor: Data, to config: inout [String: Any]) {
+        var nv = config["NVRAM"] as? [String: Any] ?? [:]
+        var add = nv["Add"] as? [String: Any] ?? [:]
+
+        var uiVars = add[openCoreNVRAMGuid] as? [String: Any] ?? [:]
+        uiVars["DefaultBackgroundColor"] = backgroundColor
+        add[openCoreNVRAMGuid] = uiVars
+
+        var vendorVars = add[openCoreVendorNVRAMGuid] as? [String: Any] ?? [:]
+        vendorVars["background-color"] = backgroundColor
+        add[openCoreVendorNVRAMGuid] = vendorVars
+        nv["Add"] = add
+
+        var del = nv["Delete"] as? [String: Any] ?? [:]
+        var uiDel = del[openCoreNVRAMGuid] as? [String] ?? []
+        if !uiDel.contains("DefaultBackgroundColor") {
+            uiDel.append("DefaultBackgroundColor")
+        }
+        del[openCoreNVRAMGuid] = uiDel
+
+        var vendorDel = del[openCoreVendorNVRAMGuid] as? [String] ?? []
+        if !vendorDel.contains("background-color") {
+            vendorDel.append("background-color")
+        }
+        del[openCoreVendorNVRAMGuid] = vendorDel
+        nv["Delete"] = del
+
+        config["NVRAM"] = nv
+    }
+
     public static func readStatus(efi: EFIPartition?) -> OpenCoreThemeStatus {
         let fm = FileManager.default
         if let cfgURL = efi?.configURL,
@@ -556,8 +622,7 @@ public enum OpenCoreTheme {
             let mode = boot?["PickerMode"] as? String
             let variant = boot?["PickerVariant"] as? String
             let attrs = (boot?["PickerAttributes"] as? NSNumber)?.intValue
-            let nvAdd = ((cfg["NVRAM"] as? [String: Any])?["Add"] as? [String: Any])?[openCoreNVRAMGuid] as? [String: Any]
-            let bg = nvAdd?["DefaultBackgroundColor"] as? Data
+            let bg = readBackgroundColor(from: cfg)
 
             var customNames: [String] = []
             if let mount = efi?.mountPoint {
@@ -753,22 +818,8 @@ public enum OpenCoreTheme {
         misc["Boot"] = boot
         cfg["Misc"] = misc
 
-        // 2. NVRAM -> Add & Delete -> 4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14 -> DefaultBackgroundColor
-        var nv = cfg["NVRAM"] as? [String: Any] ?? [:]
-        var add = nv["Add"] as? [String: Any] ?? [:]
-        var uiVars = add[openCoreNVRAMGuid] as? [String: Any] ?? [:]
-        uiVars["DefaultBackgroundColor"] = backgroundColor
-        add[openCoreNVRAMGuid] = uiVars
-        nv["Add"] = add
-
-        var del = nv["Delete"] as? [String: Any] ?? [:]
-        var delKeys = del[openCoreNVRAMGuid] as? [String] ?? []
-        if !delKeys.contains("DefaultBackgroundColor") {
-            delKeys.append("DefaultBackgroundColor")
-        }
-        del[openCoreNVRAMGuid] = delKeys
-        nv["Delete"] = del
-        cfg["NVRAM"] = nv
+        // 2. NVRAM -> Add & Delete -> both 4D1EDE05:DefaultBackgroundColor and 4D1FDA02:background-color
+        writeBackgroundColor(backgroundColor, to: &cfg)
 
         return try PropertyListSerialization.data(fromPropertyList: cfg, format: .xml, options: 0)
     }

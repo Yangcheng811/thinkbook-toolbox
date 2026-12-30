@@ -888,7 +888,7 @@ public enum EFIUpdater {
             newCfg["NVRAM"] = newNV
         }
 
-        // Preserve user's custom OpenCore boot theme (PickerVariant / PickerAttributes / DefaultBackgroundColor)
+        // Preserve user's custom OpenCore boot theme (PickerVariant / PickerAttributes / DefaultBackgroundColor / background-color)
         if let oldBoot = (oldCfg["Misc"] as? [String: Any])?["Boot"] as? [String: Any],
            let oldVariant = oldBoot["PickerVariant"] as? String,
            oldVariant.lowercased().hasPrefix("custom\\") || oldVariant.lowercased().hasPrefix("custom/") {
@@ -902,23 +902,8 @@ public enum EFIUpdater {
             newMisc["Boot"] = newBoot
             newCfg["Misc"] = newMisc
 
-            let ocGuid = OpenCoreTheme.openCoreNVRAMGuid
-            if let oldBg = (((oldCfg["NVRAM"] as? [String: Any])?["Add"] as? [String: Any])?[ocGuid] as? [String: Any])?["DefaultBackgroundColor"] {
-                var newNV = newCfg["NVRAM"] as? [String: Any] ?? [:]
-                var newAdd = newNV["Add"] as? [String: Any] ?? [:]
-                var uiVars = newAdd[ocGuid] as? [String: Any] ?? [:]
-                uiVars["DefaultBackgroundColor"] = oldBg
-                newAdd[ocGuid] = uiVars
-                newNV["Add"] = newAdd
-
-                var newDel = newNV["Delete"] as? [String: Any] ?? [:]
-                var delKeys = newDel[ocGuid] as? [String] ?? []
-                if !delKeys.contains("DefaultBackgroundColor") {
-                    delKeys.append("DefaultBackgroundColor")
-                }
-                newDel[ocGuid] = delKeys
-                newNV["Delete"] = newDel
-                newCfg["NVRAM"] = newNV
+            if let oldBg = OpenCoreTheme.preservedBackgroundColor(from: oldCfg) {
+                OpenCoreTheme.writeBackgroundColor(oldBg, to: &newCfg)
             }
             log(L("Preserved OpenCore boot theme (%@).", oldVariant))
         }

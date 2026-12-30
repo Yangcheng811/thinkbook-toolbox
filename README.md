@@ -16,7 +16,8 @@
 > 👉 **[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)**（最新正式版：独显直连 [`v1.2.5.1`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.2.5.1) ｜ 核显双卡 [`v1.0.5.1-igpu`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.0.5.1-igpu)）
 
 > [!NOTE]
-> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.5.1`）**：
+> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.5.2`）**：
+> - **`v3.1.5.2` 修复**：彻底修复 OpenCore 浅色开机主题（如橘雪莉）启动项文字呈白色看不清的根因——同步读写并清理 `4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:background-color` 与 `4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14:DefaultBackgroundColor`（`NVRAM → Add/Delete`），并在升级 EFI 保留自定义主题时自动修复旧版 `00000000` 残留；同步更新内置 `OpenCanopy Theme Studio.app`。
 > - **`v3.1.5.1` 修复**：彻底重构在线 EFI / 应用更新下载管线为原生 `URLSession`（自动兼容 macOS 系统代理），补齐连接超时（20s）、低速断流看门狗（< 1 KB/s 持续 25s 自动中断）与总超时（240s），在「ThinkBook 驱动」页与「软件更新」弹窗中新增实时百分比 / MB 下载进度条与随时可点的**「取消」**按钮，超时/断流时弹出清晰提示并支持一键切至「本地文件」安装。
 > - **`v3.1.5` 特性**：正式内置跨平台 Rust + Tauri v2 独立工具 **[OpenCanopy Theme Studio](https://github.com/Yangcheng811/OpenCanopy-Theme-Studio)**（打包于 `Contents/Helpers/OpenCanopy Theme Studio.app`，复用内置 GPL-3.0 橘雪莉主题避免重复占位），点击「选择主题…」直接唤起完整 16:10 无裁切预览、**✨ 图片一键制作壁纸主题**、3 步导入教程与 `config.plist` 备份还原工具，切回 Toolbox 自动同步当前主题状态。
 > - **`v3.1.4` 特性**：修复 `-v` 啰嗦模式开关 NVRAM 读取/删除双根因、访达弹出/挂载 EFI 自动刷新、提权弹窗后窗口防消失以及 `VERSIONS.md` GitHub API Raw 自动兜底。

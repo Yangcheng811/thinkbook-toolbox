@@ -7,11 +7,26 @@ final class OpenCoreThemeAndVerboseTests: XCTestCase {
         includeBootArgsDelete: Bool = false,
         pickerVariant: String = "Acidanthera\\GoldenGate",
         pickerAttributes: Int = 17,
-        bgColor: Data = OpenCoreTheme.darkBackgroundColor
+        bgColor: Data = OpenCoreTheme.darkBackgroundColor,
+        vendorBgColor: Data? = OpenCoreTheme.darkBackgroundColor
     ) throws -> Data {
         var delDict: [String: Any] = [:]
         if includeBootArgsDelete {
             delDict["7C436110-AB2A-4BBB-A880-FE41995C9F82"] = ["boot-args"]
+        }
+        var addDict: [String: Any] = [
+            "4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14": [
+                "DefaultBackgroundColor": bgColor
+            ],
+            "7C436110-AB2A-4BBB-A880-FE41995C9F82": [
+                "boot-args": bootArgs,
+                "prev-lang:kbd": Data("zh-Hans:252".utf8),
+            ],
+        ]
+        if let vendorBgColor {
+            addDict[OpenCoreTheme.openCoreVendorNVRAMGuid] = [
+                "background-color": vendorBgColor
+            ]
         }
         let cfg: [String: Any] = [
             "Misc": [
@@ -22,15 +37,7 @@ final class OpenCoreThemeAndVerboseTests: XCTestCase {
                 ]
             ],
             "NVRAM": [
-                "Add": [
-                    "4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14": [
-                        "DefaultBackgroundColor": bgColor
-                    ],
-                    "7C436110-AB2A-4BBB-A880-FE41995C9F82": [
-                        "boot-args": bootArgs,
-                        "prev-lang:kbd": Data("zh-Hans:252".utf8),
-                    ],
-                ],
+                "Add": addDict,
                 "Delete": delDict,
             ],
             "PlatformInfo": [
@@ -93,13 +100,19 @@ final class OpenCoreThemeAndVerboseTests: XCTestCase {
         XCTAssertEqual((boot?["PickerAttributes"] as? NSNumber)?.intValue, 145) // 17 | 128
 
         let ocGuid = OpenCoreTheme.openCoreNVRAMGuid
+        let vendorGuid = OpenCoreTheme.openCoreVendorNVRAMGuid
         let bgAdd = (((sherryCfg["NVRAM"] as? [String: Any])?["Add"] as? [String: Any])?[ocGuid] as? [String: Any])?["DefaultBackgroundColor"] as? Data
+        let vendorBgAdd = (((sherryCfg["NVRAM"] as? [String: Any])?["Add"] as? [String: Any])?[vendorGuid] as? [String: Any])?["background-color"] as? Data
         XCTAssertEqual(bgAdd, OpenCoreTheme.tachibanaSherryBackgroundColor)
+        XCTAssertEqual(vendorBgAdd, OpenCoreTheme.tachibanaSherryBackgroundColor)
+        XCTAssertEqual(OpenCoreTheme.readBackgroundColor(from: sherryCfg), OpenCoreTheme.tachibanaSherryBackgroundColor)
         XCTAssertEqual(OpenCoreTheme.hexRGB(fromBGRA: bgAdd!), "#EEF4FB")
         XCTAssertTrue(OpenCoreTheme.isLightBGRA(bgAdd!))
 
         let bgDel = ((sherryCfg["NVRAM"] as? [String: Any])?["Delete"] as? [String: Any])?[ocGuid] as? [String]
+        let vendorBgDel = ((sherryCfg["NVRAM"] as? [String: Any])?["Delete"] as? [String: Any])?[vendorGuid] as? [String]
         XCTAssertEqual(bgDel, ["DefaultBackgroundColor"])
+        XCTAssertEqual(vendorBgDel, ["background-color"])
 
         // SMBIOS must remain completely untouched
         let gen = ((sherryCfg["PlatformInfo"] as? [String: Any])?["Generic"] as? [String: Any])
@@ -115,25 +128,73 @@ final class OpenCoreThemeAndVerboseTests: XCTestCase {
         let defaultBoot = (defaultCfg["Misc"] as? [String: Any])?["Boot"] as? [String: Any]
         XCTAssertEqual(defaultBoot?["PickerVariant"] as? String, "Acidanthera\\GoldenGate")
         let defaultBg = (((defaultCfg["NVRAM"] as? [String: Any])?["Add"] as? [String: Any])?[ocGuid] as? [String: Any])?["DefaultBackgroundColor"] as? Data
+        let defaultVendorBg = (((defaultCfg["NVRAM"] as? [String: Any])?["Add"] as? [String: Any])?[vendorGuid] as? [String: Any])?["background-color"] as? Data
         XCTAssertEqual(defaultBg, OpenCoreTheme.darkBackgroundColor)
+        XCTAssertEqual(defaultVendorBg, OpenCoreTheme.darkBackgroundColor)
         let defaultDel = ((defaultCfg["NVRAM"] as? [String: Any])?["Delete"] as? [String: Any])?[ocGuid] as? [String]
+        let defaultVendorDel = ((defaultCfg["NVRAM"] as? [String: Any])?["Delete"] as? [String: Any])?[vendorGuid] as? [String]
         XCTAssertEqual(defaultDel, ["DefaultBackgroundColor"])
+        XCTAssertEqual(defaultVendorDel, ["background-color"])
+    }
+
+    func testBackgroundColorReadPrecedenceAndUpgradeAutoHeal() throws {
+        // 1. readBackgroundColor follows OpenCore.efi: 4D1FDA02:background-color overrides 4D1EDE05:DefaultBackgroundColor
+        let conflictedData = try sampleConfig(
+            pickerVariant: "Custom\\TachibanaSherry",
+            bgColor: OpenCoreTheme.tachibanaSherryBackgroundColor,
+            vendorBgColor: OpenCoreTheme.darkBackgroundColor
+        )
+        let conflictedCfg = try PropertyListSerialization.propertyList(from: conflictedData, format: nil) as! [String: Any]
+        XCTAssertEqual(OpenCoreTheme.readBackgroundColor(from: conflictedCfg), OpenCoreTheme.darkBackgroundColor)
+
+        // 2. Fallback to 4D1EDE05:DefaultBackgroundColor when 4D1FDA02:background-color is absent
+        let fallbackData = try sampleConfig(
+            pickerVariant: "Custom\\TachibanaSherry",
+            bgColor: OpenCoreTheme.tachibanaSherryBackgroundColor,
+            vendorBgColor: nil
+        )
+        let fallbackCfg = try PropertyListSerialization.propertyList(from: fallbackData, format: nil) as! [String: Any]
+        XCTAssertEqual(OpenCoreTheme.readBackgroundColor(from: fallbackCfg), OpenCoreTheme.tachibanaSherryBackgroundColor)
+
+        // 3. preservedBackgroundColor heals legacy configs where stale 4D1FDA02=00000000 coexisted with light DefaultBackgroundColor
+        XCTAssertEqual(OpenCoreTheme.preservedBackgroundColor(from: conflictedCfg), OpenCoreTheme.tachibanaSherryBackgroundColor)
+
+        // 4. Custom non-zero 4D1FDA02 wins over DefaultBackgroundColor; dark-only custom theme preserves 00000000
+        let customLight = Data([0xE0, 0xF0, 0xF8, 0x00])
+        let vendorOnlyData = try sampleConfig(
+            pickerVariant: "Custom\\MyTheme",
+            bgColor: OpenCoreTheme.darkBackgroundColor,
+            vendorBgColor: customLight
+        )
+        let vendorOnlyCfg = try PropertyListSerialization.propertyList(from: vendorOnlyData, format: nil) as! [String: Any]
+        XCTAssertEqual(OpenCoreTheme.preservedBackgroundColor(from: vendorOnlyCfg), customLight)
+
+        let darkCustomData = try sampleConfig(
+            pickerVariant: "Custom\\BsxImacPurple",
+            bgColor: OpenCoreTheme.darkBackgroundColor,
+            vendorBgColor: OpenCoreTheme.darkBackgroundColor
+        )
+        let darkCustomCfg = try PropertyListSerialization.propertyList(from: darkCustomData, format: nil) as! [String: Any]
+        XCTAssertEqual(OpenCoreTheme.preservedBackgroundColor(from: darkCustomCfg), OpenCoreTheme.darkBackgroundColor)
     }
 
     func testMergePersonalSettingsPreservesThemeAndVerboseDelete() throws {
+        // Simulate legacy user config where DefaultBackgroundColor is light FBF4EE00 while stale 4D1FDA02:background-color is 00000000
         let existing = try sampleConfig(
             bootArgs: "-v debug=0x100",
             includeBootArgsDelete: true,
             pickerVariant: "Custom\\TachibanaSherry",
             pickerAttributes: 145,
-            bgColor: OpenCoreTheme.tachibanaSherryBackgroundColor
+            bgColor: OpenCoreTheme.tachibanaSherryBackgroundColor,
+            vendorBgColor: OpenCoreTheme.darkBackgroundColor
         )
         let incoming = try sampleConfig(
             bootArgs: "debug=0x100 keepsyms=1",
             includeBootArgsDelete: false,
             pickerVariant: "Acidanthera\\GoldenGate",
             pickerAttributes: 17,
-            bgColor: OpenCoreTheme.darkBackgroundColor
+            bgColor: OpenCoreTheme.darkBackgroundColor,
+            vendorBgColor: OpenCoreTheme.darkBackgroundColor
         )
 
         var logs: [String] = []
@@ -146,10 +207,15 @@ final class OpenCoreThemeAndVerboseTests: XCTestCase {
 
         let nv = merged["NVRAM"] as? [String: Any]
         let ocGuid = OpenCoreTheme.openCoreNVRAMGuid
+        let vendorGuid = OpenCoreTheme.openCoreVendorNVRAMGuid
         let bg = ((nv?["Add"] as? [String: Any])?[ocGuid] as? [String: Any])?["DefaultBackgroundColor"] as? Data
+        let vendorBg = ((nv?["Add"] as? [String: Any])?[vendorGuid] as? [String: Any])?["background-color"] as? Data
         XCTAssertEqual(bg, OpenCoreTheme.tachibanaSherryBackgroundColor)
+        XCTAssertEqual(vendorBg, OpenCoreTheme.tachibanaSherryBackgroundColor)
         let ocDel = (nv?["Delete"] as? [String: Any])?[ocGuid] as? [String]
+        let vendorDel = (nv?["Delete"] as? [String: Any])?[vendorGuid] as? [String]
         XCTAssertEqual(ocDel, ["DefaultBackgroundColor"])
+        XCTAssertEqual(vendorDel, ["background-color"])
 
         let appleGuid = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
         let args = ((nv?["Add"] as? [String: Any])?[appleGuid] as? [String: Any])?["boot-args"] as? String ?? ""
