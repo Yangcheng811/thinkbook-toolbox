@@ -45,7 +45,76 @@ int main() {
     // Unknown methods are always refused.
     for (uint32_t m : {uint32_t(kTBMethodCount), 8u, 100u, 0xFFFFFFFFu}) deny(m, {0, 1});
 
+    // Fan control policy: RPM sanitization, TTL clamp, overheat hysteresis, WMI binary parsers.
+    auto checkBool = [&](bool cond, const char *msg) {
+        if (!cond) { std::printf("FAIL: %s\n", msg); failures++; }
+    };
+    checkBool(sanitizeFanRPM(0, 1700, 5100) == 0, "0 RPM must stay 0 (EC auto)");
+    checkBool(sanitizeFanRPM(100, 1700, 5100) == 1700, "below min clamps to min");
+    checkBool(sanitizeFanRPM(1749, 1700, 5100) == 1700, "1749 rounds to 1700");
+    checkBool(sanitizeFanRPM(1750, 1700, 5100) == 1800, "1750 rounds to 1800");
+    checkBool(sanitizeFanRPM(3240, 1700, 5100) == 3200, "3240 rounds to 3200");
+    checkBool(sanitizeFanRPM(3260, 1700, 5100) == 3300, "3260 rounds to 3300");
+    checkBool(sanitizeFanRPM(9000, 1700, 5100) == 5100, "above max clamps to max");
+    checkBool(sanitizeFanRPM(2500, 1750, 5150) == 2500, "non-100 min/max still aligns");
+    checkBool(sanitizeFanRPM(1750, 1750, 5150) == 1800, "non-100 min rounds up safely");
+    checkBool(sanitizeFanRPM(5150, 1750, 5150) == 5100, "non-100 max rounds down safely");
+    checkBool(sanitizeFanRPM(2000, 0, 5100) == 0, "invalid min returns 0");
+
+    checkBool(clampFanLeaseTTL(0) == 2, "TTL 0 clamps to 2s");
+    checkBool(clampFanLeaseTTL(1) == 2, "TTL 1 clamps to 2s");
+    checkBool(clampFanLeaseTTL(2) == 2, "TTL 2 preserved");
+    checkBool(clampFanLeaseTTL(8) == 8, "TTL 8 preserved");
+    checkBool(clampFanLeaseTTL(15) == 15, "TTL 15 preserved");
+    checkBool(clampFanLeaseTTL(60) == 15, "TTL 60 clamps to 15s");
+
+    checkBool(!isOverheatEmergency(80, 75), "80/75 not overheat");
+    checkBool(isOverheatEmergency(95, 70), "CPU 95 triggers overheat");
+    checkBool(isOverheatEmergency(70, 87), "GPU 87 triggers overheat");
+    checkBool(!isOverheatEmergency(255, 0), "invalid 255 ignored");
+    checkBool(!isOverheatCleared(90, 70), "CPU 90 still locked out");
+    checkBool(!isOverheatCleared(70, 82), "GPU 82 still locked out");
+    checkBool(isOverheatCleared(88, 80), "88/80 clears overheat");
+    checkBool(isOverheatCleared(85, 0), "85/0 clears overheat");
+
+    // _WDG parser fixture (exact ACPI WMI 20-byte entries)
+    const uint8_t wdgFixture[60] = {
+        0x05, 0x88, 0x2A, 0xDC, 0x8C, 0x3A, 0xBA, 0x41, 0xA6, 0xF7, 0x09, 0x2E, 0x00, 0x89, 0xCD, 0x3B, 'A', 'E', 1, 0x02,
+        0xFE, 0x3A, 0x2A, 0x36, 0x96, 0x3D, 0x65, 0x46, 0x85, 0x30, 0x96, 0xDA, 0xD5, 0xBB, 0x30, 0x0E, 'A', '9', 45, 0x01,
+        0x1B, 0x80, 0x42, 0xB6, 0x21, 0x3D, 0xDE, 0x45, 0x90, 0xAE, 0x6E, 0x86, 0xF1, 0x64, 0xFB, 0x21, 'A', 'B', 1, 0x01,
+    };
+    TBFanWDGInfo wdg{};
+    checkBool(parseLenovoWDG(wdgFixture, sizeof(wdgFixture), &wdg), "parseLenovoWDG succeeds");
+    checkBool(wdg.otherMethodOID[0] == 'A' && wdg.otherMethodOID[1] == 'E', "WDG otherMethodOID AE");
+    checkBool(wdg.capData00OID[0] == 'A' && wdg.capData00OID[1] == '9' && wdg.capData00Instances == 45, "WDG capData00 A9 x45");
+    checkBool(wdg.fanTestDataOID[0] == 'A' && wdg.fanTestDataOID[1] == 'B', "WDG fanTestDataOID AB");
+
+    // WQAB parser fixture (2 fans, 1700..5100 RPM)
+    const uint8_t wqabFixture[28] = {
+        0x02, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00,
+        0x02, 0x00, 0x00, 0x00,
+        0xEC, 0x13, 0x00, 0x00,
+        0xEC, 0x13, 0x00, 0x00,
+        0xA4, 0x06, 0x00, 0x00,
+        0xA4, 0x06, 0x00, 0x00,
+    };
+    TBFanTestRanges ranges{};
+    checkBool(parseLenovoFanTestData(wqabFixture, sizeof(wqabFixture), &ranges), "parseLenovoFanTestData succeeds");
+    checkBool(ranges.hasFan1 && ranges.fan1MinRPM == 1700 && ranges.fan1MaxRPM == 5100, "WQAB fan1 1700..5100");
+    checkBool(ranges.hasFan2 && ranges.fan2MinRPM == 1700 && ranges.fan2MaxRPM == 5100, "WQAB fan2 1700..5100");
+
+    // WQA9 parser fixture (Fan 1 writable)
+    const uint8_t wqa9Fixture[12] = {
+        0x01, 0x00, 0x03, 0x04,
+        0x07, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00,
+    };
+    uint32_t capId = 0, capSup = 0, capDef = 0;
+    checkBool(parseLenovoCapData00Entry(wqa9Fixture, sizeof(wqa9Fixture), &capId, &capSup, &capDef), "parseLenovoCapData00Entry succeeds");
+    checkBool(capId == kTBFanAttrFan1RPM && capSup == 0x7 && capDef == 1, "WQA9 Fan1 fields match");
+
     if (failures) { std::printf("%d allow-list check(s) failed\n", failures); return EXIT_FAILURE; }
-    std::printf("kext allow-list: all checks passed\n");
+    std::printf("kext allow-list & fan policy: all checks passed\n");
     return 0;
 }

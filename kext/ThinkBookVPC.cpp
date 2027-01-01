@@ -42,12 +42,53 @@ bool local_thinkbook_VPC::start(IOService *provider) {
     }
 
     publishState();
+
+    // Fan control work loop, gate, and watchdog timer (v1.6.0+).
+    fanWorkLoop = IOWorkLoop::workLoop();
+    if (fanWorkLoop) {
+        fanGate = IOCommandGate::commandGate(this);
+        fanTimer = IOTimerEventSource::timerEventSource(this, &local_thinkbook_VPC::fanWatchdogFired);
+        if (fanGate && fanTimer &&
+            fanWorkLoop->addEventSource(fanGate) == kIOReturnSuccess &&
+            fanWorkLoop->addEventSource(fanTimer) == kIOReturnSuccess) {
+            TBFanStatus initSt{};
+            fanGetStatus(&initSt);
+        } else {
+            if (fanTimer) { fanWorkLoop->removeEventSource(fanTimer); OSSafeReleaseNULL(fanTimer); }
+            if (fanGate)  { fanWorkLoop->removeEventSource(fanGate);  OSSafeReleaseNULL(fanGate); }
+            OSSafeReleaseNULL(fanWorkLoop);
+        }
+    }
+
+    static IOPMPowerState kTBPowerStates[2] = {
+        { kIOPMPowerStateVersion1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { kIOPMPowerStateVersion1, kIOPMPowerOn | kIOPMDeviceUsable, kIOPMPowerOn, kIOPMPowerOn, 0, 0, 0, 0, 0, 0, 0, 0 }
+    };
+    PMinit();
+    provider->joinPMtree(this);
+    if (registerPowerDriver(this, kTBPowerStates, 2) == kIOReturnSuccess) {
+        pmRegistered = true;
+    }
+
     setProperty("IOUserClientClass", "local_thinkbook_VPCUserClient");
     // Present from the start, so user space can find this service before the first hotkey.
     setProperty("VPCEvents", 0ULL, 32);
     registerService();
     LOG("started on %s", provider->getName());
     return true;
+}
+
+bool local_thinkbook_VPC::willTerminate(IOService *provider, IOOptionBits options) {
+    fanRelease(kTBFanReleaseShutdown);
+    return IOService::willTerminate(provider, options);
+}
+
+IOReturn local_thinkbook_VPC::setPowerState(unsigned long powerStateOrdinal, IOService *whatDevice) {
+    if (powerStateOrdinal == 0) {
+        // Entering sleep or powering down: synchronously return fan control to EC.
+        fanRelease(kTBFanReleaseSleep);
+    }
+    return kIOPMAckImplied;
 }
 
 // The EC device: \_SB.PC00.LPCB.EC0 on the G4 (Intel), \_SB.PCI0.LPC0.EC0 on the G6 ADR (AMD).
@@ -148,6 +189,24 @@ bool local_thinkbook_VPC::readVPCData(uint32_t cmd, uint32_t *out) {
 }
 
 void local_thinkbook_VPC::stop(IOService *provider) {
+    fanRelease(kTBFanReleaseShutdown);
+    if (pmRegistered) {
+        PMstop();
+        pmRegistered = false;
+    }
+    if (fanWorkLoop) {
+        if (fanTimer) {
+            fanTimer->cancelTimeout();
+            fanWorkLoop->removeEventSource(fanTimer);
+            OSSafeReleaseNULL(fanTimer);
+        }
+        if (fanGate) {
+            fanWorkLoop->removeEventSource(fanGate);
+            OSSafeReleaseNULL(fanGate);
+        }
+        OSSafeReleaseNULL(fanWorkLoop);
+    }
+    OSSafeReleaseNULL(gzfd);
     OSSafeReleaseNULL(ec);
     OSSafeReleaseNULL(ecMap);
     OSSafeReleaseNULL(ecDesc);
@@ -343,6 +402,574 @@ void local_thinkbook_VPC::publishState() {
         setProperty("HALS", v, 32);
 }
 
+// ---------------------------------------------------------------------------
+// Lenovo WMI "Other Mode" fan control + kernel lease watchdog (v1.6.0+)
+// Only calls BIOS ACPI WMI methods on GZFD (_UID "GMZN"); never writes EC I/O ports directly.
+// ---------------------------------------------------------------------------
+uint64_t local_thinkbook_VPC::monotonicNowNS() {
+    uint64_t absTime = 0, ns = 0;
+    clock_get_uptime(&absTime);
+    absolutetime_to_nanoseconds(absTime, &ns);
+    return ns;
+}
+
+IOACPIPlatformDevice *local_thinkbook_VPC::findGameZoneWMI() {
+    if (gzfd) return gzfd;
+    OSDictionary *match = IOService::serviceMatching("IOACPIPlatformDevice");
+    if (!match) return nullptr;
+    OSIterator *it = IOService::getMatchingServices(match);
+    match->release();
+    if (!it) return nullptr;
+    while (OSObject *o = it->getNextObject()) {
+        IOACPIPlatformDevice *d = OSDynamicCast(IOACPIPlatformDevice, o);
+        if (d && isGameZoneWMI(d) && d->validateObject("_WDG") == kIOReturnSuccess) {
+            d->retain();
+            gzfd = d;
+            break;
+        }
+    }
+    it->release();
+    return gzfd;
+}
+
+void local_thinkbook_VPC::readECSensorsForGuard(uint32_t *cpuTempC, uint32_t *gpuTempC,
+                                                uint32_t *fan1RPM, uint32_t *fan2RPM) {
+    if (cpuTempC) *cpuTempC = 0;
+    if (gpuTempC) *gpuTempC = 0;
+    if (fan1RPM)  *fan1RPM  = 0;
+    if (fan2RPM)  *fan2RPM  = 0;
+    uint8_t buf[kTBECSize];
+    if (readEC(buf, kTBECSize) != kIOReturnSuccess) return;
+    uint32_t c = buf[0xB0];
+    uint32_t g = buf[0xB4];
+    if (cpuTempC && c >= 1 && c <= 120) *cpuTempC = c;
+    if (gpuTempC && g >= 1 && g <= 120) *gpuTempC = g;
+    if (fan1RPM) *fan1RPM = (uint32_t)buf[0x06] * 100U;
+    if (fan2RPM) *fan2RPM = (uint32_t)buf[0xFE] * 100U;
+}
+
+void local_thinkbook_VPC::publishFanPropertiesLocked() {
+    setProperty("FanControlSupported", fanProbeState == 1);
+    setProperty("Fan1Writable", fan1Writable);
+    setProperty("Fan2Writable", fan2Writable);
+    setProperty("FanFullSpeedSupported", fanFullSpeedWritable);
+    setProperty("Fan1MinRPM", fan1MinRPM, 32);
+    setProperty("Fan1MaxRPM", fan1MaxRPM, 32);
+    setProperty("Fan2MinRPM", fan2MinRPM, 32);
+    setProperty("Fan2MaxRPM", fan2MaxRPM, 32);
+    setProperty("FanLeaseActive", fanLeaseActive);
+    setProperty("FanEmergencyOverheat", fanEmergencyOverheat);
+    setProperty("FanLastReleaseReason", fanLastReleaseReason, 32);
+}
+
+bool local_thinkbook_VPC::probeFanCapabilitiesLocked() {
+    if (fanProbeState == 1) return true;
+    if (fanProbeState == -1) return false;
+
+    IOACPIPlatformDevice *dev = findGameZoneWMI();
+    if (!dev) {
+        // GZFD may not be attached yet during early boot; leave untested so a later call retries.
+        return false;
+    }
+
+    // 1. Evaluate _WDG read-only and verify official Lenovo WMI GUIDs.
+    OSObject *wdgObj = nullptr;
+    if (dev->evaluateObject("_WDG", &wdgObj) != kIOReturnSuccess || !wdgObj) {
+        fanProbeState = -1;
+        publishFanPropertiesLocked();
+        return false;
+    }
+    OSData *wdgData = OSDynamicCast(OSData, wdgObj);
+    TBFanWDGInfo wdg{};
+    bool wdgOk = wdgData && parseLenovoWDG((const uint8_t *)wdgData->getBytesNoCopy(),
+                                           wdgData->getLength(), &wdg);
+    wdgObj->release();
+    if (!wdgOk) {
+        LOG("fan WMI: target Lenovo Other/CapData00/FanTest GUIDs not present in GZFD._WDG");
+        fanProbeState = -1;
+        publishFanPropertiesLocked();
+        return false;
+    }
+
+    char wmaeName[5] = {'W', 'M', wdg.otherMethodOID[0], wdg.otherMethodOID[1], '\0'};
+    char wqa9Name[5] = {'W', 'Q', wdg.capData00OID[0],   wdg.capData00OID[1],   '\0'};
+    char wqabName[5] = {'W', 'Q', wdg.fanTestDataOID[0], wdg.fanTestDataOID[1], '\0'};
+    if (dev->validateObject(wmaeName) != kIOReturnSuccess ||
+        dev->validateObject(wqa9Name) != kIOReturnSuccess ||
+        dev->validateObject(wqabName) != kIOReturnSuccess) {
+        LOG("fan WMI: methods %s/%s/%s missing on GZFD", wmaeName, wqa9Name, wqabName);
+        fanProbeState = -1;
+        publishFanPropertiesLocked();
+        return false;
+    }
+
+    // 2. Evaluate WQAB(0) read-only for Fan 1 / Fan 2 safe [minRPM, maxRPM] ranges.
+    TBFanTestRanges ranges{};
+    OSNumber *zero = OSNumber::withNumber(0ULL, 32);
+    if (!zero) return false;
+    OSObject *wqabParam[1] = {zero};
+    OSObject *wqabObj = nullptr;
+    bool wqabOk = false;
+    if (dev->evaluateObject(wqabName, &wqabObj, wqabParam, 1) == kIOReturnSuccess && wqabObj) {
+        OSData *d = OSDynamicCast(OSData, wqabObj);
+        if (d) wqabOk = parseLenovoFanTestData((const uint8_t *)d->getBytesNoCopy(), d->getLength(), &ranges);
+        wqabObj->release();
+    }
+    zero->release();
+
+    // 3. Evaluate WQA9(0..N-1) read-only to verify GET|SET capability flags for Fan1, Fan2, FullSpeed.
+    bool capFan1RW = false, capFan2RW = false, capFullSpeedRW = false;
+    uint32_t maxInst = wdg.capData00Instances;
+    if (maxInst > 128) maxInst = 128;
+    for (uint32_t i = 0; i < maxInst; i++) {
+        OSNumber *idx = OSNumber::withNumber((uint64_t)i, 32);
+        if (!idx) break;
+        OSObject *p[1] = {idx};
+        OSObject *capObj = nullptr;
+        if (dev->evaluateObject(wqa9Name, &capObj, p, 1) == kIOReturnSuccess && capObj) {
+            OSData *d = OSDynamicCast(OSData, capObj);
+            uint32_t id = 0, sup = 0, defv = 0;
+            if (d && parseLenovoCapData00Entry((const uint8_t *)d->getBytesNoCopy(), d->getLength(), &id, &sup, &defv)) {
+                bool rw = (sup & (kTBFanCapSupportGet | kTBFanCapSupportSet)) ==
+                          (kTBFanCapSupportGet | kTBFanCapSupportSet);
+                if (id == kTBFanAttrFan1RPM && rw)     capFan1RW = true;
+                if (id == kTBFanAttrFan2RPM && rw)     capFan2RW = true;
+                if (id == kTBFanAttrFullSpeed && rw)   capFullSpeedRW = true;
+            }
+            capObj->release();
+        }
+        idx->release();
+    }
+
+    memcpy(fanWMAEName, wmaeName, sizeof(fanWMAEName));
+    fan1MinRPM = ranges.hasFan1 ? ranges.fan1MinRPM : 0;
+    fan1MaxRPM = ranges.hasFan1 ? ranges.fan1MaxRPM : 0;
+    fan2MinRPM = ranges.hasFan2 ? ranges.fan2MinRPM : 0;
+    fan2MaxRPM = ranges.hasFan2 ? ranges.fan2MaxRPM : 0;
+    fan1Writable = wqabOk && ranges.hasFan1 && capFan1RW;
+    fan2Writable = wqabOk && ranges.hasFan2 && capFan2RW;
+    fanFullSpeedWritable = capFullSpeedRW;
+
+    if (!fan1Writable && !fan2Writable && !fanFullSpeedWritable) {
+        LOG("fan WMI: firmware did not grant R/W fan attributes");
+        fanProbeState = -1;
+        publishFanPropertiesLocked();
+        return false;
+    }
+
+    fanProbeState = 1;
+    publishFanPropertiesLocked();
+    LOG("fan WMI ready (%s): Fan1 %s [%u..%u], Fan2 %s [%u..%u], FullSpeed %s",
+        fanWMAEName,
+        fan1Writable ? "RW" : "RO", fan1MinRPM, fan1MaxRPM,
+        fan2Writable ? "RW" : "RO", fan2MinRPM, fan2MaxRPM,
+        fanFullSpeedWritable ? "RW" : "RO");
+    return true;
+}
+
+IOReturn local_thinkbook_VPC::wmaeGetLocked(uint32_t attrId, uint32_t *outVal) {
+    if (!gzfd || !fanWMAEName[0] || !outVal) return kIOReturnUnsupported;
+    uint8_t buf[4] = {
+        (uint8_t)(attrId & 0xFF), (uint8_t)((attrId >> 8) & 0xFF),
+        (uint8_t)((attrId >> 16) & 0xFF), (uint8_t)((attrId >> 24) & 0xFF),
+    };
+    OSNumber *a0 = OSNumber::withNumber(0ULL, 32);
+    OSNumber *a1 = OSNumber::withNumber((uint64_t)kTBFanWMAEMethodGet, 32);
+    OSData   *a2 = OSData::withBytes(buf, sizeof(buf));
+    if (!a0 || !a1 || !a2) {
+        OSSafeReleaseNULL(a0); OSSafeReleaseNULL(a1); OSSafeReleaseNULL(a2);
+        return kIOReturnNoMemory;
+    }
+    OSObject *params[3] = {a0, a1, a2};
+    OSObject *retObj = nullptr;
+    IOReturn r = gzfd->evaluateObject(fanWMAEName, &retObj, params, 3);
+    a0->release(); a1->release(); a2->release();
+    if (r != kIOReturnSuccess) {
+        OSSafeReleaseNULL(retObj);
+        return r;
+    }
+    if (OSNumber *n = OSDynamicCast(OSNumber, retObj)) {
+        *outVal = n->unsigned32BitValue();
+    } else if (OSData *d = OSDynamicCast(OSData, retObj); d && d->getLength() >= 4) {
+        *outVal = tbReadLE32((const uint8_t *)d->getBytesNoCopy());
+    } else {
+        r = kIOReturnInvalid;
+    }
+    OSSafeReleaseNULL(retObj);
+    return r;
+}
+
+IOReturn local_thinkbook_VPC::wmaeSetLocked(uint32_t attrId, uint32_t value) {
+    if (!gzfd || !fanWMAEName[0]) return kIOReturnUnsupported;
+    // Strict whitelist: only Fan 1 RPM, Fan 2 RPM, and FullSpeed may ever be written.
+    if (attrId != kTBFanAttrFan1RPM && attrId != kTBFanAttrFan2RPM && attrId != kTBFanAttrFullSpeed) {
+        return kIOReturnBadArgument;
+    }
+    uint8_t buf[8] = {
+        (uint8_t)(attrId & 0xFF), (uint8_t)((attrId >> 8) & 0xFF),
+        (uint8_t)((attrId >> 16) & 0xFF), (uint8_t)((attrId >> 24) & 0xFF),
+        (uint8_t)(value & 0xFF), (uint8_t)((value >> 8) & 0xFF),
+        (uint8_t)((value >> 16) & 0xFF), (uint8_t)((value >> 24) & 0xFF),
+    };
+    OSNumber *a0 = OSNumber::withNumber(0ULL, 32);
+    OSNumber *a1 = OSNumber::withNumber((uint64_t)kTBFanWMAEMethodSet, 32);
+    OSData   *a2 = OSData::withBytes(buf, sizeof(buf));
+    if (!a0 || !a1 || !a2) {
+        OSSafeReleaseNULL(a0); OSSafeReleaseNULL(a1); OSSafeReleaseNULL(a2);
+        return kIOReturnNoMemory;
+    }
+    OSObject *params[3] = {a0, a1, a2};
+    OSObject *retObj = nullptr;
+    IOReturn r = gzfd->evaluateObject(fanWMAEName, &retObj, params, 3);
+    a0->release(); a1->release(); a2->release();
+    OSSafeReleaseNULL(retObj);
+    return r;
+}
+
+void local_thinkbook_VPC::scheduleWatchdogLocked() {
+    if (!fanTimer) return;
+    if (!fanLeaseActive) {
+        fanTimer->cancelTimeout();
+        return;
+    }
+    uint64_t now = monotonicNowNS();
+    uint64_t remMS = (fanLeaseDeadlineNS > now) ? ((fanLeaseDeadlineNS - now + 999999ULL) / 1000000ULL) : 1ULL;
+    if (remMS > 1000ULL) remMS = 1000ULL;
+    if (remMS == 0) remMS = 1;
+    fanTimer->setTimeoutMS((UInt32)remMS);
+}
+
+void local_thinkbook_VPC::restoreECAutoLocked(uint32_t reason, bool forceClearFullSpeed) {
+    if (fanTimer) fanTimer->cancelTimeout();
+
+    bool hadLease = fanLeaseActive || fanTarget1RPM != 0 || fanTarget2RPM != 0 || fanFullSpeedLeaseHeld;
+    if (fanProbeState == 1) {
+        if (fan1Writable && (hadLease || reason == kTBFanReleaseManual || reason == kTBFanReleaseSleep || reason == kTBFanReleaseShutdown)) {
+            wmaeSetLocked(kTBFanAttrFan1RPM, 0);
+        }
+        if (fan2Writable && (hadLease || reason == kTBFanReleaseManual || reason == kTBFanReleaseSleep || reason == kTBFanReleaseShutdown)) {
+            wmaeSetLocked(kTBFanAttrFan2RPM, 0);
+        }
+        if (fanFullSpeedWritable && (forceClearFullSpeed || fanFullSpeedLeaseHeld)) {
+            wmaeSetLocked(kTBFanAttrFullSpeed, 0);
+        }
+    }
+
+    fanLeaseActive = false;
+    fanFullSpeedLeaseHeld = false;
+    fanTarget1RPM = 0;
+    fanTarget2RPM = 0;
+    fanLeaseTTLSeconds = 0;
+    fanLeaseDeadlineNS = 0;
+    fanLeaseOwner = nullptr;
+    if (hadLease || reason == kTBFanReleaseOverheat || reason == kTBFanReleaseManual) {
+        fanLastReleaseReason = reason;
+    }
+    publishFanPropertiesLocked();
+}
+
+void local_thinkbook_VPC::onFanWatchdogLocked() {
+    if (!fanLeaseActive) return;
+
+    uint32_t cpu = 0, gpu = 0;
+    readECSensorsForGuard(&cpu, &gpu, nullptr, nullptr);
+    if (isOverheatEmergency(cpu, gpu)) {
+        fanEmergencyOverheat = true;
+        LOG("fan watchdog OVERHEAT EMERGENCY (CPU=%uC GPU=%uC): returning fans to EC auto", cpu, gpu);
+        restoreECAutoLocked(kTBFanReleaseOverheat, false);
+        return;
+    }
+
+    uint64_t now = monotonicNowNS();
+    if (now >= fanLeaseDeadlineNS) {
+        LOG("fan watchdog lease expired (%us): returning fans to EC auto", fanLeaseTTLSeconds);
+        restoreECAutoLocked(kTBFanReleaseTimeout, false);
+        return;
+    }
+
+    scheduleWatchdogLocked();
+}
+
+void local_thinkbook_VPC::fanWatchdogFired(OSObject *owner, IOTimerEventSource *) {
+    if (auto *self = OSDynamicCast(local_thinkbook_VPC, owner)) {
+        self->onFanWatchdogLocked();
+    }
+}
+
+struct FanSetTargetsArgs {
+    local_thinkbook_VPCUserClient *client;
+    uint32_t fan1RPM;
+    uint32_t fan2RPM;
+    uint32_t ttlSeconds;
+    uint32_t flags;
+    uint32_t applied1;
+    uint32_t applied2;
+};
+
+struct FanSetFullSpeedArgs {
+    local_thinkbook_VPCUserClient *client;
+    uint32_t enable;
+    uint32_t ttlSeconds;
+    uint32_t flags;
+    uint32_t applied;
+};
+
+IOReturn local_thinkbook_VPC::fanActionGetStatus(OSObject *owner, void *a0, void *, void *, void *) {
+    auto *self = OSDynamicCast(local_thinkbook_VPC, owner);
+    auto *st = (TBFanStatus *)a0;
+    if (!self || !st) return kIOReturnBadArgument;
+    bzero(st, sizeof(*st));
+    st->version = kTBFanStatusVersion;
+
+    bool supported = self->probeFanCapabilitiesLocked();
+    uint32_t cpu = 0, gpu = 0, ecFan1 = 0, ecFan2 = 0;
+    self->readECSensorsForGuard(&cpu, &gpu, &ecFan1, &ecFan2);
+
+    // Auto-clear overheat emergency lockout once temperatures safely drop below hysteresis threshold.
+    if (self->fanEmergencyOverheat && isOverheatCleared(cpu, gpu)) {
+        self->fanEmergencyOverheat = false;
+        self->publishFanPropertiesLocked();
+    }
+
+    st->cpuTempC = cpu;
+    st->gpuTempC = gpu;
+    st->fan1ActualRPM = ecFan1;
+    st->fan2ActualRPM = ecFan2;
+    st->lastReleaseReason = self->fanLastReleaseReason;
+
+    if (!supported) return kIOReturnSuccess;
+
+    uint32_t flags = kTBFanFlagSupported;
+    if (self->fan1Writable)         flags |= kTBFanFlagFan1Writable;
+    if (self->fan2Writable)         flags |= kTBFanFlagFan2Writable;
+    if (self->fanFullSpeedWritable) flags |= kTBFanFlagFullSpeedWritable;
+    if (self->fanLeaseActive)       flags |= kTBFanFlagLeaseActive;
+    if (self->fanEmergencyOverheat) flags |= kTBFanFlagEmergencyOverheat;
+    if (self->fanLeaseOwner)        flags |= kTBFanFlagLeaseBoundToClient;
+    if (self->fanFullSpeedLeaseHeld) flags |= kTBFanFlagFullSpeedLeaseHeld;
+    st->flags = flags;
+
+    st->fan1MinRPM = self->fan1MinRPM;
+    st->fan1MaxRPM = self->fan1MaxRPM;
+    st->fan2MinRPM = self->fan2MinRPM;
+    st->fan2MaxRPM = self->fan2MaxRPM;
+    st->fan1TargetRPM = self->fanTarget1RPM;
+    st->fan2TargetRPM = self->fanTarget2RPM;
+    st->leaseTTLSeconds = self->fanLeaseTTLSeconds;
+
+    if (self->fanLeaseActive) {
+        uint64_t now = monotonicNowNS();
+        if (self->fanLeaseDeadlineNS > now) {
+            st->leaseRemainingMS = (uint32_t)((self->fanLeaseDeadlineNS - now) / 1000000ULL);
+        }
+    }
+
+    uint32_t v = 0;
+    if (self->fan1Writable && self->wmaeGetLocked(kTBFanAttrFan1RPM, &v) == kIOReturnSuccess)
+        st->fan1ActualRPM = v;
+    if (self->fan2Writable && self->wmaeGetLocked(kTBFanAttrFan2RPM, &v) == kIOReturnSuccess)
+        st->fan2ActualRPM = v;
+    if (self->fanFullSpeedWritable && self->wmaeGetLocked(kTBFanAttrFullSpeed, &v) == kIOReturnSuccess)
+        st->fullSpeed = v ? 1 : 0;
+
+    return kIOReturnSuccess;
+}
+
+IOReturn local_thinkbook_VPC::fanActionSetTargets(OSObject *owner, void *a0, void *, void *, void *) {
+    auto *self = OSDynamicCast(local_thinkbook_VPC, owner);
+    auto *req = (FanSetTargetsArgs *)a0;
+    if (!self || !req) return kIOReturnBadArgument;
+    if (!self->probeFanCapabilitiesLocked()) return kIOReturnUnsupported;
+
+    // Requesting (0, 0) always returns control cleanly to EC auto, even during overheat.
+    if (req->fan1RPM == 0 && req->fan2RPM == 0) {
+        self->restoreECAutoLocked(kTBFanReleaseManual, false);
+        req->applied1 = 0;
+        req->applied2 = 0;
+        return kIOReturnSuccess;
+    }
+
+    if ((req->fan1RPM != 0 && !self->fan1Writable) || (req->fan2RPM != 0 && !self->fan2Writable)) {
+        return kIOReturnUnsupported;
+    }
+
+    uint32_t cpu = 0, gpu = 0;
+    self->readECSensorsForGuard(&cpu, &gpu, nullptr, nullptr);
+    if (isOverheatEmergency(cpu, gpu)) {
+        self->fanEmergencyOverheat = true;
+        LOG("fan set refused: overheat emergency (CPU=%uC GPU=%uC)", cpu, gpu);
+        self->restoreECAutoLocked(kTBFanReleaseOverheat, false);
+        return kIOReturnNotPermitted;
+    }
+    if (self->fanEmergencyOverheat) {
+        if (isOverheatCleared(cpu, gpu)) {
+            self->fanEmergencyOverheat = false;
+        } else {
+            LOG("fan set refused: overheat cooldown active (CPU=%uC GPU=%uC)", cpu, gpu);
+            return kIOReturnNotPermitted;
+        }
+    }
+
+    uint32_t t1 = self->fan1Writable ? sanitizeFanRPM(req->fan1RPM, self->fan1MinRPM, self->fan1MaxRPM) : 0;
+    uint32_t t2 = self->fan2Writable ? sanitizeFanRPM(req->fan2RPM, self->fan2MinRPM, self->fan2MaxRPM) : 0;
+    uint32_t ttl = clampFanLeaseTTL(req->ttlSeconds);
+
+    // Ensure FullSpeed is off before applying manual RPM targets so EC honors them.
+    if (self->fanFullSpeedWritable) {
+        uint32_t fs = 0;
+        if (self->wmaeGetLocked(kTBFanAttrFullSpeed, &fs) == kIOReturnSuccess && fs != 0) {
+            self->wmaeSetLocked(kTBFanAttrFullSpeed, 0);
+        }
+    }
+
+    IOReturn r1 = self->fan1Writable ? self->wmaeSetLocked(kTBFanAttrFan1RPM, t1) : kIOReturnSuccess;
+    IOReturn r2 = (r1 == kIOReturnSuccess && self->fan2Writable)
+                      ? self->wmaeSetLocked(kTBFanAttrFan2RPM, t2)
+                      : r1;
+    if (r1 != kIOReturnSuccess || r2 != kIOReturnSuccess) {
+        LOG("fan WMAE set failed (r1=0x%x r2=0x%x): restoring EC auto", r1, r2);
+        self->restoreECAutoLocked(kTBFanReleaseManual, false);
+        return r1 != kIOReturnSuccess ? r1 : r2;
+    }
+
+    self->fanTarget1RPM = t1;
+    self->fanTarget2RPM = t2;
+    self->fanFullSpeedLeaseHeld = false;
+    self->fanLeaseActive = true;
+    self->fanLeaseTTLSeconds = ttl;
+    self->fanLeaseDeadlineNS = monotonicNowNS() + (uint64_t)ttl * 1000000000ULL;
+    self->fanLeaseOwner = (req->flags & kTBFanSetBindToClient) ? req->client : nullptr;
+    self->publishFanPropertiesLocked();
+    self->scheduleWatchdogLocked();
+
+    req->applied1 = t1;
+    req->applied2 = t2;
+    return kIOReturnSuccess;
+}
+
+IOReturn local_thinkbook_VPC::fanActionSetFullSpeed(OSObject *owner, void *a0, void *, void *, void *) {
+    auto *self = OSDynamicCast(local_thinkbook_VPC, owner);
+    auto *req = (FanSetFullSpeedArgs *)a0;
+    if (!self || !req) return kIOReturnBadArgument;
+    if (!self->probeFanCapabilitiesLocked() || !self->fanFullSpeedWritable) return kIOReturnUnsupported;
+
+    uint32_t enable = req->enable ? 1U : 0U;
+    if (enable) {
+        // Clear any manual RPM targets first so EC switches cleanly to FullSpeed.
+        if (self->fan1Writable && self->fanTarget1RPM != 0) self->wmaeSetLocked(kTBFanAttrFan1RPM, 0);
+        if (self->fan2Writable && self->fanTarget2RPM != 0) self->wmaeSetLocked(kTBFanAttrFan2RPM, 0);
+        self->fanTarget1RPM = 0;
+        self->fanTarget2RPM = 0;
+
+        IOReturn r = self->wmaeSetLocked(kTBFanAttrFullSpeed, 1);
+        if (r != kIOReturnSuccess) return r;
+
+        if (req->ttlSeconds > 0) {
+            uint32_t ttl = clampFanLeaseTTL(req->ttlSeconds);
+            self->fanLeaseActive = true;
+            self->fanFullSpeedLeaseHeld = true;
+            self->fanLeaseTTLSeconds = ttl;
+            self->fanLeaseDeadlineNS = monotonicNowNS() + (uint64_t)ttl * 1000000000ULL;
+            self->fanLeaseOwner = (req->flags & kTBFanSetBindToClient) ? req->client : nullptr;
+            self->scheduleWatchdogLocked();
+        } else {
+            if (self->fanTimer) self->fanTimer->cancelTimeout();
+            self->fanLeaseActive = false;
+            self->fanFullSpeedLeaseHeld = false;
+            self->fanLeaseTTLSeconds = 0;
+            self->fanLeaseDeadlineNS = 0;
+            self->fanLeaseOwner = nullptr;
+        }
+        self->publishFanPropertiesLocked();
+        req->applied = 1;
+        return kIOReturnSuccess;
+    }
+
+    IOReturn r = self->wmaeSetLocked(kTBFanAttrFullSpeed, 0);
+    if (r != kIOReturnSuccess) return r;
+    if (self->fanFullSpeedLeaseHeld) {
+        if (self->fanTimer) self->fanTimer->cancelTimeout();
+        self->fanLeaseActive = false;
+        self->fanFullSpeedLeaseHeld = false;
+        self->fanLeaseTTLSeconds = 0;
+        self->fanLeaseDeadlineNS = 0;
+        self->fanLeaseOwner = nullptr;
+        self->fanLastReleaseReason = kTBFanReleaseManual;
+    }
+    self->publishFanPropertiesLocked();
+    req->applied = 0;
+    return kIOReturnSuccess;
+}
+
+IOReturn local_thinkbook_VPC::fanActionRelease(OSObject *owner, void *a0, void *, void *, void *) {
+    auto *self = OSDynamicCast(local_thinkbook_VPC, owner);
+    if (!self) return kIOReturnBadArgument;
+    uint32_t reason = (uint32_t)(uintptr_t)a0;
+    bool clearFS = (reason == kTBFanReleaseManual || reason == kTBFanReleaseSleep || reason == kTBFanReleaseShutdown);
+    self->restoreECAutoLocked(reason, clearFS);
+    // If temperatures are safe on explicit manual release, clear emergency indicator.
+    if (reason == kTBFanReleaseManual && self->fanEmergencyOverheat) {
+        uint32_t cpu = 0, gpu = 0;
+        self->readECSensorsForGuard(&cpu, &gpu, nullptr, nullptr);
+        if (isOverheatCleared(cpu, gpu)) {
+            self->fanEmergencyOverheat = false;
+            self->publishFanPropertiesLocked();
+        }
+    }
+    return kIOReturnSuccess;
+}
+
+IOReturn local_thinkbook_VPC::fanActionClientClose(OSObject *owner, void *a0, void *, void *, void *) {
+    auto *self = OSDynamicCast(local_thinkbook_VPC, owner);
+    auto *client = (local_thinkbook_VPCUserClient *)a0;
+    if (!self || !client) return kIOReturnSuccess;
+    if (self->fanLeaseActive && self->fanLeaseOwner == client) {
+        LOG("fan lease holder disconnected: returning fans to EC auto immediately");
+        self->restoreECAutoLocked(kTBFanReleaseClientClose, false);
+    }
+    return kIOReturnSuccess;
+}
+
+IOReturn local_thinkbook_VPC::fanGetStatus(TBFanStatus *outStatus) {
+    if (!outStatus) return kIOReturnBadArgument;
+    if (!fanGate) return kIOReturnNotReady;
+    return fanGate->runAction(&local_thinkbook_VPC::fanActionGetStatus, outStatus);
+}
+
+IOReturn local_thinkbook_VPC::fanSetTargets(local_thinkbook_VPCUserClient *client,
+                                            uint32_t fan1RPM, uint32_t fan2RPM,
+                                            uint32_t ttlSeconds, uint32_t flags,
+                                            uint32_t *appliedFan1, uint32_t *appliedFan2) {
+    if (!fanGate) return kIOReturnNotReady;
+    FanSetTargetsArgs args{client, fan1RPM, fan2RPM, ttlSeconds, flags, 0, 0};
+    IOReturn r = fanGate->runAction(&local_thinkbook_VPC::fanActionSetTargets, &args);
+    if (r == kIOReturnSuccess) {
+        if (appliedFan1) *appliedFan1 = args.applied1;
+        if (appliedFan2) *appliedFan2 = args.applied2;
+    }
+    return r;
+}
+
+IOReturn local_thinkbook_VPC::fanSetFullSpeed(local_thinkbook_VPCUserClient *client,
+                                              uint32_t enable, uint32_t ttlSeconds,
+                                              uint32_t flags, uint32_t *appliedFullSpeed) {
+    if (!fanGate) return kIOReturnNotReady;
+    FanSetFullSpeedArgs args{client, enable, ttlSeconds, flags, 0};
+    IOReturn r = fanGate->runAction(&local_thinkbook_VPC::fanActionSetFullSpeed, &args);
+    if (r == kIOReturnSuccess && appliedFullSpeed) *appliedFullSpeed = args.applied;
+    return r;
+}
+
+IOReturn local_thinkbook_VPC::fanRelease(uint32_t reason) {
+    if (!fanGate) return kIOReturnSuccess;
+    return fanGate->runAction(&local_thinkbook_VPC::fanActionRelease, (void *)(uintptr_t)reason);
+}
+
+void local_thinkbook_VPC::releaseFanLeaseForClient(local_thinkbook_VPCUserClient *client) {
+    if (!fanGate || !client) return;
+    fanGate->runAction(&local_thinkbook_VPC::fanActionClientClose, client);
+}
+
 // ===========================================================================
 // local_thinkbook_WMIU — Lenovo special keys (speaker mute, mic mute, …)
 // ===========================================================================
@@ -444,6 +1071,7 @@ bool local_thinkbook_VPCUserClient::start(IOService *provider) {
 }
 
 IOReturn local_thinkbook_VPCUserClient::clientClose() {
+    if (owner) owner->releaseFanLeaseForClient(this);
     if (!isInactive()) terminate();
     return kIOReturnSuccess;
 }
@@ -471,6 +1099,47 @@ IOReturn local_thinkbook_VPCUserClient::externalMethod(uint32_t selector, IOExte
         IOReturn r = owner->readEC((uint8_t *)args->structureOutput, args->structureOutputSize);
         if (r == kIOReturnSuccess) args->structureOutputSize = kTBECSize;
         return r;
+    }
+    case kTBSelectorFanGetStatus: {
+        if (args->scalarInputCount != 0 || !args->structureOutput || args->structureOutputSize < sizeof(TBFanStatus))
+            return kIOReturnBadArgument;
+        TBFanStatus st{};
+        IOReturn r = owner->fanGetStatus(&st);
+        if (r == kIOReturnSuccess) {
+            memcpy(args->structureOutput, &st, sizeof(st));
+            args->structureOutputSize = sizeof(st);
+        }
+        return r;
+    }
+    case kTBSelectorFanSetTargets: {
+        if (args->scalarInputCount != 4 || args->scalarOutputCount != 2) return kIOReturnBadArgument;
+        uint32_t out1 = 0, out2 = 0;
+        IOReturn r = owner->fanSetTargets(this,
+                                          (uint32_t)args->scalarInput[0],
+                                          (uint32_t)args->scalarInput[1],
+                                          (uint32_t)args->scalarInput[2],
+                                          (uint32_t)args->scalarInput[3],
+                                          &out1, &out2);
+        if (r == kIOReturnSuccess) {
+            args->scalarOutput[0] = out1;
+            args->scalarOutput[1] = out2;
+        }
+        return r;
+    }
+    case kTBSelectorFanSetFullSpeed: {
+        if (args->scalarInputCount != 3 || args->scalarOutputCount != 1) return kIOReturnBadArgument;
+        uint32_t applied = 0;
+        IOReturn r = owner->fanSetFullSpeed(this,
+                                            (uint32_t)args->scalarInput[0],
+                                            (uint32_t)args->scalarInput[1],
+                                            (uint32_t)args->scalarInput[2],
+                                            &applied);
+        if (r == kIOReturnSuccess) args->scalarOutput[0] = applied;
+        return r;
+    }
+    case kTBSelectorFanRelease: {
+        if (args->scalarInputCount != 0 || args->scalarOutputCount != 0) return kIOReturnBadArgument;
+        return owner->fanRelease(kTBFanReleaseManual);
     }
     }
     return kIOReturnUnsupported;

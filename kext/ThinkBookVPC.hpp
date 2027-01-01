@@ -7,19 +7,29 @@
 #include <IOKit/IOService.h>
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/IOWorkLoop.h>
+#include <IOKit/IOCommandGate.h>
+#include <IOKit/IOTimerEventSource.h>
 #include <IOKit/acpi/IOACPIPlatformDevice.h>
 #include <IOKit/acpi/IOACPITypes.h>
+#include <kern/clock.h>
 #include <sys/kauth.h>
 
 #include "ThinkBookVPCPolicy.hpp"
 
 
 enum TBVPCSelector : uint32_t {
-    kTBSelectorEvaluate = 0,   // in: method, arg   out: result
-    kTBSelectorHasMethod = 1,  // in: method        out: 1/0
-    kTBSelectorReadEC = 2,     // out: struct, kTBECSize bytes of EC RAM (read-only)
+    kTBSelectorEvaluate        = 0,  // in: method, arg                     out: result
+    kTBSelectorHasMethod       = 1,  // in: method                          out: 1/0
+    kTBSelectorReadEC          = 2,  // out: struct, kTBECSize bytes of EC RAM (read-only)
+    kTBSelectorFanGetStatus    = 3,  // out: struct TBFanStatus (64 bytes)
+    kTBSelectorFanSetTargets   = 4,  // in: fan1RPM, fan2RPM, ttl, flags    out: applied1, applied2
+    kTBSelectorFanSetFullSpeed = 5,  // in: enable, ttl, flags              out: appliedFullSpeed
+    kTBSelectorFanRelease      = 6,  // in: none                            out: none (return EC auto)
     kTBSelectorCount
 };
+
+class local_thinkbook_VPCUserClient;
 
 // The ThinkBook 16p Gen 4 EC exposes its RAM as SystemMemory (DSDT: OperationRegion ERAX,
 // SystemMemory, 0xFE0B0400, 0xFF under \_SB.PC00.LPCB.EC0). Temperatures and fan values live
@@ -43,7 +53,9 @@ class local_thinkbook_VPC : public IOService {
 
 public:
     bool start(IOService *provider) override;
+    bool willTerminate(IOService *provider, IOOptionBits options) override;
     void stop(IOService *provider) override;
+    IOReturn setPowerState(unsigned long powerStateOrdinal, IOService *whatDevice) override;
 
     IOReturn evaluate(uint32_t method, uint32_t arg, uint32_t *result);
     bool hasMethod(uint32_t method);
@@ -52,11 +64,23 @@ public:
     IOReturn message(UInt32 type, IOService *provider, void *argument) override;
     IOReturn readEC(uint8_t *out, uint32_t size);
 
+    // WMI "Other Mode" fan control with kernel lease watchdog (v1.6.0+).
+    IOReturn fanGetStatus(TBFanStatus *outStatus);
+    IOReturn fanSetTargets(local_thinkbook_VPCUserClient *client, uint32_t fan1RPM, uint32_t fan2RPM,
+                           uint32_t ttlSeconds, uint32_t flags,
+                           uint32_t *appliedFan1, uint32_t *appliedFan2);
+    IOReturn fanSetFullSpeed(local_thinkbook_VPCUserClient *client, uint32_t enable,
+                             uint32_t ttlSeconds, uint32_t flags, uint32_t *appliedFullSpeed);
+    IOReturn fanRelease(uint32_t reason);
+    void releaseFanLeaseForClient(local_thinkbook_VPCUserClient *client);
+
 private:
     IOACPIPlatformDevice *vpc = nullptr;
     IOACPIPlatformDevice *wmiu = nullptr;   // \_SB.WMIU, for WMSK (found lazily)
+    IOACPIPlatformDevice *gzfd = nullptr;   // \_SB.GZFD (_UID "GMZN"), for WMAE/WQA9/WQAB
     IOLock *lock = nullptr;
     IOACPIPlatformDevice *findWMIU();
+    IOACPIPlatformDevice *findGameZoneWMI();
     IOACPIPlatformDevice *findEC();
     IOACPIPlatformDevice *ec = nullptr;      // EC0 (G4: \_SB.PC00.LPCB, G6: \_SB.PCI0.LPC0), found lazily
     uint32_t vpcEventCount = 0;
@@ -71,6 +95,50 @@ private:
     IOReturn mapEC();
     IOReturn mapECMemory(IOACPIPlatformDevice *dev);
     void copyEC(uint8_t *out, uint32_t size);
+    void readECSensorsForGuard(uint32_t *cpuTempC, uint32_t *gpuTempC,
+                               uint32_t *fan1RPM, uint32_t *fan2RPM);
+
+    // Fan control + lease watchdog (all state below is owned by fanGate on fanWorkLoop)
+    IOWorkLoop *fanWorkLoop = nullptr;
+    IOCommandGate *fanGate = nullptr;
+    IOTimerEventSource *fanTimer = nullptr;
+    bool pmRegistered = false;
+
+    int fanProbeState = 0;       // 0 untested, 1 supported, -1 unsupported
+    char fanWMAEName[5] = {0};   // e.g. "WMAE"
+    bool fan1Writable = false;
+    bool fan2Writable = false;
+    bool fanFullSpeedWritable = false;
+    uint32_t fan1MinRPM = 0;
+    uint32_t fan1MaxRPM = 0;
+    uint32_t fan2MinRPM = 0;
+    uint32_t fan2MaxRPM = 0;
+
+    bool fanLeaseActive = false;
+    bool fanFullSpeedLeaseHeld = false;
+    bool fanEmergencyOverheat = false;
+    uint32_t fanTarget1RPM = 0;
+    uint32_t fanTarget2RPM = 0;
+    uint32_t fanLeaseTTLSeconds = 0;
+    uint64_t fanLeaseDeadlineNS = 0;
+    uint32_t fanLastReleaseReason = kTBFanReleaseNone;
+    local_thinkbook_VPCUserClient *fanLeaseOwner = nullptr;
+
+    static uint64_t monotonicNowNS();
+    static void fanWatchdogFired(OSObject *owner, IOTimerEventSource *sender);
+    static IOReturn fanActionGetStatus(OSObject *owner, void *a0, void *, void *, void *);
+    static IOReturn fanActionSetTargets(OSObject *owner, void *a0, void *, void *, void *);
+    static IOReturn fanActionSetFullSpeed(OSObject *owner, void *a0, void *, void *, void *);
+    static IOReturn fanActionRelease(OSObject *owner, void *a0, void *, void *, void *);
+    static IOReturn fanActionClientClose(OSObject *owner, void *a0, void *, void *, void *);
+
+    bool probeFanCapabilitiesLocked();
+    IOReturn wmaeGetLocked(uint32_t attrId, uint32_t *outVal);
+    IOReturn wmaeSetLocked(uint32_t attrId, uint32_t value);
+    void scheduleWatchdogLocked();
+    void restoreECAutoLocked(uint32_t reason, bool forceClearFullSpeed);
+    void onFanWatchdogLocked();
+    void publishFanPropertiesLocked();
 };
 
 // Message sent to user-space interest clients of local_thinkbook_WMIU on each Lenovo

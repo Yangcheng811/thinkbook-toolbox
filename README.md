@@ -16,7 +16,8 @@
 > 👉 **[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)**（最新正式版：独显直连 [`v1.2.5.1`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.2.5.1) ｜ 核显双卡 [`v1.0.5.1-igpu`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.0.5.1-igpu)）
 
 > [!NOTE]
-> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.6`）**：
+> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.2.0` + `ThinkBookVPC.kext v1.6.0`）**：
+> - **`v3.2.0` + `ThinkBookVPC.kext v1.6.0` 特性**：100% 洁净室原创实现**双风扇自定义温控曲线与一键全速（FullSpeed）**——内核层仅通过 BIOS 官方 ACPI WMI `GZFD`（`_WDG` / `WQAB` / `WQA9` / `WMAE`，不直写 EC 端口，保留现有 `ECSource = "acpi"` 传感器只读契约），内置**强制 2–15 秒 `IOTimerEventSource` 内核租约看门狗**、客户端断开/休眠/关机同步写 `0` 交还 EC，以及 **`CPU ≥ 95°C` / `GPU ≥ 87°C` 内核过温应急接管**；应用层新增三模式切换（EC 自动温控 / 一键全速 / 自定义双风扇曲线，静音/均衡/狂暴预设、3.5°C 滞回防抖、100 RPM 量化、可视化曲线编辑器、一键恢复 EC 自动）与 `tbctl fan status|auto|fullspeed|set` CLI；并完整整合 `v3.1.6` 纯用户态 RTX 5060 实时遥测。
 > - **`v3.1.6` 特性**：新增**纯用户态 RTX 5060 实时遥测**（零内核/kext 改动，基于 NVIDIA MIT `open-gpu-kernel-modules` `RM_USER_SHARED_DATA` 只读共享内存页与无锁序列号校验，兼容 RM610 / RM620 布局），在菜单栏面板、「ThinkBook 驱动 → 显卡」分区及 `tbctl gpu` / `tbctl status` 中实时展示 GPU 温度、实时功耗 / 功耗上限 (W)、核心与显存频率 (MHz)、P-State、利用率 (%) 及显存已用/总量 (MB)；无 NullMoth 环境自动静默降级。
 > - **`v3.1.5.2` 修复**：彻底修复 OpenCore 浅色开机主题（如橘雪莉）启动项文字呈白色看不清的根因——同步读写并清理 `4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:background-color` 与 `4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14:DefaultBackgroundColor`（`NVRAM → Add/Delete`），并在升级 EFI 保留自定义主题时自动修复旧版 `00000000` 残留；同步更新内置 `OpenCanopy Theme Studio.app`。
 > - **`v3.1.5.1` 修复**：彻底重构在线 EFI / 应用更新下载管线为原生 `URLSession`（自动兼容 macOS 系统代理），补齐连接超时（20s）、低速断流看门狗（< 1 KB/s 持续 25s 自动中断）与总超时（240s），在「ThinkBook 驱动」页与「软件更新」弹窗中新增实时百分比 / MB 下载进度条与随时可点的**「取消」**按钮，超时/断流时弹出清晰提示并支持一键切至「本地文件」安装。

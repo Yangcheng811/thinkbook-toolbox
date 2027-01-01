@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var statusBarPanel: StatusBarPanelController?
     var driversWindow: NSWindow?
     var settingsWindow: NSWindow?
+    var fanWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
@@ -62,10 +63,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             snapshot(SensorChart(kind: kind, history: ToolboxModel.shared.sensorHistory).padding(14),
                      size: NSSize(width: 340, height: 200), to: args[i + 2]); return
         }
+        if let i = args.firstIndex(of: "--snapshot-fans"), i + 1 < args.count {
+            ToolboxModel.shared.fillDemoFanStatus()
+            snapshot(FanControlWindowView().environmentObject(ToolboxModel.shared),
+                     size: NSSize(width: 560, height: 720), to: args[i + 1]); return
+        }
         if let i = args.firstIndex(of: "--snapshot-menu"), i + 1 < args.count {
             // `-panelChart temperature|fans` also opens that chart, filled with 10 minutes of sample data.
             if UserDefaults.standard.string(forKey: "panelChart") != nil { ToolboxModel.shared.fillDemoHistory() }
-            snapshot(ToolboxContent(openDrivers: {}, openSettings: {})
+            snapshot(ToolboxContent(openDrivers: {}, openSettings: {}, openFanControl: {})
                 .background(PanelShellBackdrop(cornerRadius: panelCornerRadius))
                 .environmentObject(ToolboxModel.shared),
                      size: NSSize(width: 360, height: 900), to: args[i + 1]); return
@@ -102,7 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusBarPanel = StatusBarPanelController(
             model: ToolboxModel.shared,
             openDrivers: { [weak self] in self?.openDriversWindow() },
-            openSettings: { [weak self] in self?.openSettingsWindow() }
+            openSettings: { [weak self] in self?.openSettingsWindow() },
+            openFanControl: { [weak self] in self?.openFanControlWindow() }
         )
 
         if args.contains("--drivers") {
@@ -111,7 +118,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ToolboxModel.shared.shutdownFanControl()
         ToolboxModel.shared.closeGPUTelemetry()
+    }
+
+    func openFanControlWindow() {
+        if fanWindow == nil {
+            let w = NSWindow(contentViewController: NSHostingController(
+                rootView: FanControlWindowView().environmentObject(ToolboxModel.shared)
+            ))
+            w.title = L("Dual-Fan Control")
+            w.styleMask = [.titled, .closable, .miniaturizable]
+            w.isReleasedWhenClosed = false
+            w.hidesOnDeactivate = false
+            w.center()
+            fanWindow = w
+        }
+        fanWindow?.hidesOnDeactivate = false
+        fanWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func openDriversWindow() {
@@ -204,6 +229,7 @@ struct ToolboxContent: View {
     @EnvironmentObject var model: ToolboxModel
     let openDrivers: () -> Void
     let openSettings: () -> Void
+    let openFanControl: () -> Void
     @AppStorage(PanelAppearance.key) private var appearanceRaw = PanelAppearance.auto.rawValue
     private var appearance: PanelAppearance { PanelAppearance(rawValue: appearanceRaw) ?? .auto }
     /// The sensor chart that is open in the panel, if any. Kept while the app runs.
@@ -305,6 +331,9 @@ struct ToolboxContent: View {
                     }
                 }
             }
+            if model.fanControlAvailable || model.fanNeedsKextUpdate {
+                fanControlRow
+            }
             if let gpu = model.gpuTelemetry {
                 gpuTelemetryRow(gpu)
             }
@@ -335,6 +364,48 @@ struct ToolboxContent: View {
             SensorChart(kind: kind, history: model.sensorHistory)
                 .padding(.top, 8)
                 .modifier(Unfold(progress: openChart == kind ? 1 : 0, height: SensorChart.height + 8))
+        }
+    }
+
+    private var fanControlRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "slider.horizontal.3")
+                .font(.caption)
+                .foregroundStyle(model.fanStatus?.emergencyOverheat == true ? .red : .teal)
+                .frame(width: 18)
+            Text(fanModeCompactLabel)
+                .font(.caption)
+                .foregroundStyle(model.fanStatus?.emergencyOverheat == true ? .red : .secondary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if model.fanControlAvailable,
+               model.fanConfig.mode != .auto || model.fanStatus?.leaseActive == true || model.fanStatus?.fullSpeed == true {
+                Button("EC Auto") {
+                    model.restoreECAutoFans()
+                }
+                .buttonStyle(PanelPillButtonStyle())
+                .help(L("Immediately return dual-fan control to the EC"))
+            }
+            Button(model.fanControlAvailable ? "Fan Curve…" : "Fan…", action: openFanControl)
+                .buttonStyle(PanelPillButtonStyle())
+        }
+        .padding(.vertical, 1)
+    }
+
+    private var fanModeCompactLabel: String {
+        if model.fanNeedsKextUpdate {
+            return L("Fan control (kext 1.6.0+)")
+        }
+        if model.fanStatus?.emergencyOverheat == true {
+            return L("Overheat · EC Auto")
+        }
+        switch model.fanConfig.mode {
+        case .auto:
+            return model.fanStatus?.fullSpeed == true ? L("Full Speed") : L("Fan mode: EC Auto")
+        case .fullSpeed:
+            return L("Fan mode: Full Speed")
+        case .customCurve:
+            return L("Fan curve: %@", model.fanConfig.preset.title)
         }
     }
 

@@ -29,6 +29,7 @@ final class StatusBarPanelController: NSObject, NSWindowDelegate {
     private let model: ToolboxModel
     private let openDrivers: () -> Void
     private let openSettings: () -> Void
+    private let openFanControl: () -> Void
 
     private let statusItem: NSStatusItem
     private let panel: ToolboxPanel
@@ -41,10 +42,11 @@ final class StatusBarPanelController: NSObject, NSWindowDelegate {
     private var currentHeight: CGFloat = 460
     private let panelWidth: CGFloat = 360
 
-    init(model: ToolboxModel, openDrivers: @escaping () -> Void, openSettings: @escaping () -> Void) {
+    init(model: ToolboxModel, openDrivers: @escaping () -> Void, openSettings: @escaping () -> Void, openFanControl: @escaping () -> Void) {
         self.model = model
         self.openDrivers = openDrivers
         self.openSettings = openSettings
+        self.openFanControl = openFanControl
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
@@ -86,6 +88,10 @@ final class StatusBarPanelController: NSObject, NSWindowDelegate {
             openSettings: { [weak self] in
                 self?.close()
                 openSettings()
+            },
+            openFanControl: { [weak self] in
+                self?.close()
+                openFanControl()
             }
         )
         .environmentObject(model)

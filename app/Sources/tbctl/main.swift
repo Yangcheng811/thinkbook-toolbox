@@ -20,6 +20,11 @@ tbctl — ThinkBook toolbox command line
   tbctl fnq-bit [0-15|off]                      VPC event bit that means Fn+Q (G6 ADR defaults to bit 0)
   tbctl drivers [--report]                      hardware & driver status (or Markdown report), EFI partitions
   tbctl gpu [watch [seconds]]                   live RTX GPU telemetry via NullMoth NVRM RUSD (pure user-space)
+  tbctl fan status                              show WMI dual-fan capabilities, WQAB RPM range, speeds & lease
+  tbctl fan auto                                immediately return Fan 1 & Fan 2 (and FullSpeed) to EC auto
+  tbctl fan fullspeed on|off [--ttl <2-15>]     toggle firmware FullSpeed mode (optional kernel lease TTL)
+  tbctl fan set <rpm1> <rpm2> [--ttl <2-15>] [--hold]
+                                                set Fan 1 & Fan 2 target RPMs (0 = EC auto; kernel watchdog auto-returns)
   tbctl efi-check [discrete|hybrid] [--beta|--stable]
                                                 check GitHub Releases for OpenCore EFI updates (G6 ADR)
   tbctl efi-verify <efi.zip> [sha256]           verify local EFI archive SHA-256 and OpenCore structure
@@ -425,6 +430,19 @@ do {
             if let u = gpu.vramUsedMB, let t = gpu.vramTotalMB { extra.append("VRAM \(u)/\(t) MB") }
             print("GPU               \(gpu.shortGPUName)  \(extra.joined(separator: " · "))")
         }
+        if let fan = try? tb.vpc.readFanStatus(), fan.supported {
+            let modeDesc: String
+            if fan.emergencyOverheat {
+                modeDesc = "OVERHEAT -> EC auto"
+            } else if fan.fullSpeed {
+                modeDesc = "FullSpeed"
+            } else if fan.leaseActive {
+                modeDesc = String(format: "manual %d/%d RPM (lease %.1fs/%ds)", fan.fan1TargetRPM, fan.fan2TargetRPM, fan.leaseRemainingSeconds, fan.leaseTTLSeconds)
+            } else {
+                modeDesc = "EC auto"
+            }
+            print("Fans              \(fan.fan1ActualRPM) · \(fan.fan2ActualRPM) RPM  [\(modeDesc)]")
+        }
         let raw = [("GBMD", s.rawGBMD), ("HALS", s.rawHALS), ("DYTC", s.rawDYTC)]
             .map { "\($0.0)=\($0.1.map { "0x" + String($0, radix: 16) } ?? "-")" }
         print("Raw               \(raw.joined(separator: " "))")
@@ -493,6 +511,80 @@ do {
             fflush(stdout)
             prev = cur
             Thread.sleep(forTimeInterval: secs)
+        }
+    case "fan":
+        let sub = args.dropFirst().first?.lowercased()
+        switch sub {
+        case nil, "status":
+            let st = try tb.vpc.readFanStatus()
+            print("Supported         \(st.supported ? "yes" : "no")")
+            if st.supported {
+                print("Fan 1 (CPU)       \(st.fan1ActualRPM) RPM  (target \(st.fan1TargetRPM == 0 ? "EC auto" : "\(st.fan1TargetRPM) RPM"), range \(st.fan1MinRPM)–\(st.fan1MaxRPM) RPM, \(st.fan1Writable ? "R/W" : "R/O"))")
+                print("Fan 2 (GPU)       \(st.fan2ActualRPM) RPM  (target \(st.fan2TargetRPM == 0 ? "EC auto" : "\(st.fan2TargetRPM) RPM"), range \(st.fan2MinRPM)–\(st.fan2MaxRPM) RPM, \(st.fan2Writable ? "R/W" : "R/O"))")
+                print("FullSpeed         \(st.fullSpeed ? "on" : "off")  (\(st.fullSpeedWritable ? "R/W" : "R/O"))")
+                if st.leaseActive {
+                    let bound = st.leaseBoundToClient ? "client-bound" : "timed"
+                    print(String(format: "Watchdog lease    active (%.1fs / %ds remaining, %@)", st.leaseRemainingSeconds, st.leaseTTLSeconds, bound))
+                } else {
+                    print("Watchdog lease    inactive (EC automatic control)")
+                }
+                if st.emergencyOverheat {
+                    print("Overheat guard    ACTIVE (CPU ≥ 95°C or GPU ≥ 87°C; returned to EC auto)")
+                }
+                if st.lastReleaseReason != .none {
+                    print("Last handback     \(st.lastReleaseReason.title)")
+                }
+                if st.cpuTempC > 0 || st.gpuTempC > 0 {
+                    print("EC temperatures   CPU \(st.cpuTempC)°C · GPU \(st.gpuTempC)°C")
+                }
+            }
+        case "auto":
+            try tb.vpc.releaseFanControl()
+            print("Fan control returned to EC automatic mode.")
+        case "fullspeed":
+            guard args.count >= 3 else { fail(usage) }
+            let on = onOff(args[2])
+            var ttl = 0
+            var idx = 3
+            while idx < args.count {
+                if args[idx] == "--ttl", idx + 1 < args.count, let v = Int(args[idx + 1]) {
+                    ttl = v; idx += 2
+                } else { fail(usage) }
+            }
+            let applied = try tb.vpc.setFanFullSpeed(on, ttlSeconds: ttl, bindToClient: false)
+            if applied && ttl > 0 {
+                print("FullSpeed: on (kernel lease clamped to \(min(max(ttl, 2), 15))s)")
+            } else {
+                print("FullSpeed: \(applied ? "on" : "off")")
+            }
+        case "set":
+            guard args.count >= 4, let r1 = Int(args[2]), let r2 = Int(args[3]), r1 >= 0, r2 >= 0 else { fail(usage) }
+            var ttl = 10
+            var hold = false
+            var idx = 4
+            while idx < args.count {
+                if args[idx] == "--ttl", idx + 1 < args.count, let v = Int(args[idx + 1]) {
+                    ttl = v; idx += 2
+                } else if args[idx] == "--hold" {
+                    hold = true; idx += 1
+                } else { fail(usage) }
+            }
+            let clampedTTL = min(max(ttl, 2), 15)
+            let applied = try tb.vpc.setFanTargets(fan1RPM: r1, fan2RPM: r2, ttlSeconds: clampedTTL, bindToClient: hold)
+            if applied.fan1RPM == 0 && applied.fan2RPM == 0 {
+                print("Fan control returned to EC automatic mode.")
+            } else if hold {
+                print("Applied: Fan1=\(applied.fan1RPM) RPM, Fan2=\(applied.fan2RPM) RPM (client-bound lease \(clampedTTL)s; renewing every 2s — Ctrl-C or kill -9 returns immediately to EC)")
+                fflush(stdout)
+                while true {
+                    Thread.sleep(forTimeInterval: 2.0)
+                    _ = try tb.vpc.setFanTargets(fan1RPM: applied.fan1RPM, fan2RPM: applied.fan2RPM, ttlSeconds: clampedTTL, bindToClient: true)
+                }
+            } else {
+                print("Applied: Fan1=\(applied.fan1RPM) RPM, Fan2=\(applied.fan2RPM) RPM (kernel lease \(clampedTTL)s; watchdog auto-returns to EC)")
+            }
+        default:
+            fail(usage)
         }
     case "raw":
         guard args.count >= 2, let m = VPCMethod.allCases.first(where: { $0.name == args[1].uppercased() }) else { fail(usage) }

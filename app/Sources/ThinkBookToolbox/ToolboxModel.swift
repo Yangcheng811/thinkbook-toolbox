@@ -16,8 +16,49 @@ final class ToolboxModel: ObservableObject {
     @Published private(set) var sensors: Sensors? { didSet { publishWidget() } }
     /// Pure user-space RTX GPU telemetry via NullMoth NVRM RUSD (nil when NullMoth is absent).
     @Published private(set) var gpuTelemetry: NVRMTelemetrySample?
+    /// WMI Other Mode dual-fan control state (ThinkBookVPC.kext v1.6.0+).
+    @Published private(set) var fanStatus: FanControlStatus?
+    @Published private(set) var fanNeedsKextUpdate = false
+    @Published var fanConfig: FanControlConfig
+    @Published private(set) var fanError: String?
+    @Published private(set) var fanEvaluator = FanCurveEvaluator()
+    @Published private(set) var fanComputedTargets: (fan1: Int, fan2: Int) = (0, 0)
     /// The last 10 minutes of readings, for the panel's charts (memory only).
     @Published private(set) var sensorHistory = SensorHistory()
+
+    var fanControlAvailable: Bool {
+        fanStatus?.supported == true && fanStatus?.anyWritable == true
+    }
+
+    private var isDemoFanMode = false
+
+    /// Debug snapshot helper for `--snapshot-fans`.
+    func fillDemoFanStatus() {
+        isDemoFanMode = true
+        fanNeedsKextUpdate = false
+        fanStatus = FanControlStatus(
+            flags: FanControlStatus.flagSupported
+                | FanControlStatus.flagFan1Writable
+                | FanControlStatus.flagFan2Writable
+                | FanControlStatus.flagFullSpeedWritable
+                | FanControlStatus.flagLeaseActive
+                | FanControlStatus.flagLeaseBoundToClient,
+            fan1MinRPM: 1700, fan1MaxRPM: 5100,
+            fan2MinRPM: 1700, fan2MaxRPM: 5100,
+            fan1ActualRPM: 2700, fan2ActualRPM: 2800,
+            fan1TargetRPM: 2700, fan2TargetRPM: 2800,
+            fullSpeed: false,
+            leaseTTLSeconds: 10, leaseRemainingMS: 8600,
+            lastReleaseReason: .none,
+            cpuTempC: 63, gpuTempC: 61
+        )
+        fanConfig.mode = .customCurve
+        fanConfig.preset = .balanced
+        fanComputedTargets = (2700, 2800)
+        if sensors == nil {
+            sensors = Sensors(cpuTempC: 63, gpuTempC: 61, fan1RPM: 2700, fan2RPM: 2800)
+        }
+    }
 
     /// Debug snapshots only: 10 minutes of made-up readings (a load spike in the middle).
     func fillDemoHistory() {
@@ -42,6 +83,9 @@ final class ToolboxModel: ObservableObject {
     private var device: ThinkBook?
     private let gpuTelemetryReader = NVRMTelemetryReader.shared
     private var timer: Timer?
+    private var fanLeaseTimer: Timer?
+    private var fanSleepObservers: [NSObjectProtocol] = []
+    private var fanSuspendedForSleep = false
     private var muteSync: MuteSync?
     private var hotkeyTimer: Timer?
     private var vpcEvents: KextEventListener?
@@ -61,6 +105,9 @@ final class ToolboxModel: ObservableObject {
         reapplyPerformanceAtLaunch = UserDefaults.standard.bool(forKey: "reapplyPerformance")
         syncMuteKeys = UserDefaults.standard.object(forKey: "syncMuteKeys") as? Bool ?? true
         autoPowerMode = UserDefaults.standard.bool(forKey: "autoPowerMode")
+        let loadedFanConfig = FanControlConfig.load()
+        fanConfig = loadedFanConfig
+        fanEvaluator = FanCurveEvaluator(hysteresisC: loadedFanConfig.hysteresisC)
         connect()
         lastOnAC = PowerSource.onAC
         if autoPowerMode, let ac = lastOnAC {
@@ -71,6 +118,10 @@ final class ToolboxModel: ObservableObject {
             setPerformance(mode)
         }
         refresh()
+        startFanSleepObservers()
+        if fanConfig.mode != .auto && fanControlAvailable {
+            engageFanMode()
+        }
         powerWatcher = PowerSourceWatcher { [weak self] in self?.powerSourceChanged() }
         listenForCommands()
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
@@ -614,6 +665,217 @@ final class ToolboxModel: ObservableObject {
         gpuTelemetryReader.close()
     }
 
+    // MARK: Dual-Fan Control & Kernel Watchdog Lease (ThinkBookVPC.kext v1.6.0+)
+
+    private static let fanLeaseTTLSeconds = 10
+    private static let fanLeaseRenewInterval: TimeInterval = 2.0
+
+    private func startFanSleepObservers() {
+        let ws = NSWorkspace.shared.notificationCenter
+        fanSleepObservers.append(ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.handleSystemWillSleep() }
+        })
+        fanSleepObservers.append(ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.handleSystemDidWake() }
+        })
+    }
+
+    private func handleSystemWillSleep() {
+        fanSuspendedForSleep = true
+        stopFanLeaseTimer()
+        try? device?.vpc.releaseFanControl()
+        refreshFanStatus()
+    }
+
+    private func handleSystemDidWake() {
+        fanSuspendedForSleep = false
+        fanEvaluator.reset()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, !self.fanSuspendedForSleep else { return }
+            self.refresh()
+            if self.fanConfig.mode != .auto && self.fanControlAvailable {
+                self.engageFanMode()
+            }
+        }
+    }
+
+    /// Called on applicationWillTerminate: immediately hands fan control back to EC.
+    func shutdownFanControl() {
+        stopFanLeaseTimer()
+        try? device?.vpc.releaseFanControl()
+    }
+
+    func refreshFanStatus() {
+        if isDemoFanMode { return }
+        guard let d = device else {
+            fanStatus = nil
+            fanNeedsKextUpdate = false
+            return
+        }
+        do {
+            let st = try d.vpc.readFanStatus()
+            fanStatus = st
+            fanNeedsKextUpdate = false
+        } catch VPCError.fanControlFailed(_, let kr) where kr == kern_return_t(bitPattern: 0xE000_02C7) {
+            fanStatus = nil
+            fanNeedsKextUpdate = true
+        } catch {
+            fanStatus = nil
+            fanNeedsKextUpdate = false
+        }
+    }
+
+    func setFanMode(_ mode: FanControlMode) {
+        fanConfig.mode = mode
+        fanConfig.save()
+        fanError = nil
+        if mode == .auto {
+            restoreECAutoFans()
+        } else {
+            fanEvaluator.reset()
+            engageFanMode()
+        }
+    }
+
+    func restoreECAutoFans() {
+        stopFanLeaseTimer()
+        fanConfig.mode = .auto
+        fanConfig.save()
+        fanEvaluator.reset()
+        fanComputedTargets = (0, 0)
+        fanError = nil
+        if let d = device {
+            do {
+                try d.vpc.releaseFanControl()
+            } catch {
+                fanError = "\(error)"
+            }
+        }
+        refreshFanStatus()
+    }
+
+    func applyFanPreset(_ preset: FanCurvePreset) {
+        let f1Lo = max(500, fanStatus?.fan1MinRPM ?? 1700)
+        let f1Hi = max(f1Lo, fanStatus?.fan1MaxRPM ?? 5100)
+        let f2Lo = max(500, fanStatus?.fan2MinRPM ?? 1700)
+        let f2Hi = max(f2Lo, fanStatus?.fan2MaxRPM ?? 5100)
+        fanConfig.preset = preset
+        fanConfig.fan1Curve = preset.defaultFan1Curve(minRPM: f1Lo, maxRPM: f1Hi)
+        fanConfig.fan2Curve = preset.defaultFan2Curve(minRPM: f2Lo, maxRPM: f2Hi)
+        fanConfig.save()
+        fanEvaluator.reset()
+        if fanConfig.mode == .customCurve {
+            tickFanLease()
+        }
+    }
+
+    func updateFanCurve(fanIndex: Int, curve: FanCurve) {
+        if fanIndex == 1 {
+            fanConfig.fan1Curve = curve
+        } else {
+            fanConfig.fan2Curve = curve
+        }
+        fanConfig.preset = .custom
+        fanConfig.save()
+        fanEvaluator.reset()
+        if fanConfig.mode == .customCurve {
+            tickFanLease()
+        }
+    }
+
+    func setFanHysteresis(_ value: Double) {
+        let clamped = min(max(value, 2.0), 6.0)
+        fanConfig.hysteresisC = clamped
+        fanConfig.save()
+        fanEvaluator.hysteresisC = clamped
+    }
+
+    private func engageFanMode() {
+        guard !fanSuspendedForSleep, fanConfig.mode != .auto else { return }
+        stopFanLeaseTimer()
+        tickFanLease()
+        fanLeaseTimer = Timer.scheduledTimer(withTimeInterval: Self.fanLeaseRenewInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tickFanLease() }
+        }
+    }
+
+    private func stopFanLeaseTimer() {
+        fanLeaseTimer?.invalidate()
+        fanLeaseTimer = nil
+    }
+
+    private func tickFanLease() {
+        guard !fanSuspendedForSleep, let d = device else { return }
+        guard fanConfig.mode != .auto else { stopFanLeaseTimer(); return }
+
+        if fanConfig.mode == .fullSpeed {
+            do {
+                _ = try d.vpc.setFanFullSpeed(true, ttlSeconds: Self.fanLeaseTTLSeconds, bindToClient: true)
+                fanError = nil
+            } catch {
+                fanError = "\(error)"
+            }
+            refreshFanStatus()
+            return
+        }
+
+        // Custom dual-fan curve evaluation + lease renewal.
+        if let s = d.readSensors() {
+            sensors = s
+        }
+        if let sample = gpuTelemetryReader.read(), sample.hasLiveRusdData || sample.vramTotalMB != nil {
+            gpuTelemetry = sample
+        }
+        guard let st = fanStatus ?? (try? d.vpc.readFanStatus()), st.supported else {
+            stopFanLeaseTimer()
+            return
+        }
+        let cpuT = Double(sensors?.cpuTempC ?? st.cpuTempC)
+        guard cpuT > 0 else {
+            // Never guess targets if CPU temp sensor is unavailable; keep EC auto.
+            try? d.vpc.releaseFanControl()
+            refreshFanStatus()
+            return
+        }
+        let gpuT: Double? = {
+            if let t = gpuTelemetry?.temperatureC, t > 0 { return t }
+            let ecG = sensors?.gpuTempC ?? st.gpuTempC
+            return ecG > 0 ? Double(ecG) : nil
+        }()
+
+        let f1Range = max(500, st.fan1MinRPM)...max(max(500, st.fan1MinRPM), st.fan1MaxRPM)
+        let f2Range = max(500, st.fan2MinRPM)...max(max(500, st.fan2MinRPM), st.fan2MaxRPM)
+
+        let eval = fanEvaluator.evaluate(
+            cpuTempC: cpuT,
+            gpuTempC: gpuT,
+            fan1Curve: fanConfig.fan1Curve,
+            fan2Curve: fanConfig.fan2Curve,
+            fan1Range: f1Range,
+            fan2Range: f2Range
+        )
+        switch eval {
+        case .emergencyOverheat:
+            fanComputedTargets = (0, 0)
+            try? d.vpc.releaseFanControl()
+            fanError = nil
+        case .targets(let r1, let r2):
+            fanComputedTargets = (r1, r2)
+            do {
+                _ = try d.vpc.setFanTargets(
+                    fan1RPM: st.fan1Writable ? r1 : 0,
+                    fan2RPM: st.fan2Writable ? r2 : 0,
+                    ttlSeconds: Self.fanLeaseTTLSeconds,
+                    bindToClient: true
+                )
+                fanError = nil
+            } catch {
+                fanError = "\(error)"
+            }
+        }
+        refreshFanStatus()
+    }
+
     func refresh() {
         if device == nil { connect() }
         battery = BatteryInfo.read()
@@ -623,6 +885,7 @@ final class ToolboxModel: ObservableObject {
             updateState(d.readState())
             sensors = d.readSensors()
             if let s = sensors { sensorHistory.append(s) }
+            refreshFanStatus()
         }
         if let sample = gpuTelemetryReader.read() {
             gpuTelemetry = sample.hasLiveRusdData || sample.vramTotalMB != nil ? sample : nil

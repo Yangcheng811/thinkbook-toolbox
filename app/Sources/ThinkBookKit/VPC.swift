@@ -14,6 +14,7 @@ public enum VPCError: Error, CustomStringConvertible {
     case callFailed(VPCMethod, UInt32, kern_return_t)
     case unsupported(String)
     case ecReadFailed(kern_return_t)
+    case fanControlFailed(String, kern_return_t)
 
     public var description: String {
         switch self {
@@ -29,14 +30,19 @@ public enum VPCError: Error, CustomStringConvertible {
             return L("Could not read the EC (%@). ThinkBookVPC 1.2.0 or newer is needed.", hex(kr))
         case .unsupported(let what):
             return L("%@ is not supported on this machine.", what)
+        case .fanControlFailed(let op, let kr):
+            if kr == IOErr.unsupported { return L("%@ is not supported (requires ThinkBookVPC 1.6.0+ and compatible firmware).", op) }
+            if kr == IOErr.notPermitted { return L("%@ refused: kernel overheat protection is active (fans returned to EC auto).", op) }
+            return L("%@ failed (%@).", op, hex(kr))
         }
     }
 }
 
 /// IOReturn values are function-like C macros that Swift does not import.
 enum IOErr {
-    static let badArgument = kern_return_t(bitPattern: 0xE000_02C2)
-    static let unsupported = kern_return_t(bitPattern: 0xE000_02C7)
+    static let badArgument  = kern_return_t(bitPattern: 0xE000_02C2)
+    static let unsupported  = kern_return_t(bitPattern: 0xE000_02C7)
+    static let notPermitted = kern_return_t(bitPattern: 0xE000_02E2)
 }
 
 func hex<T: BinaryInteger>(_ v: T) -> String { "0x" + String(UInt32(truncatingIfNeeded: v), radix: 16, uppercase: true) }
@@ -84,5 +90,64 @@ public final class VPCConnection {
         var count: UInt32 = 1
         let kr = IOConnectCallScalarMethod(connect, 1, &input, 1, &output, &count)
         return kr == KERN_SUCCESS && output == 1
+    }
+
+    // MARK: - WMI "Other Mode" fan control (ThinkBookVPC.kext 1.6.0+)
+
+    /// Reads capabilities, WQAB safe RPM ranges, live speeds, active lease, and overheat flag.
+    public func readFanStatus() throws -> FanControlStatus {
+        var buf = [UInt8](repeating: 0, count: FanControlStatus.binarySize)
+        var size = buf.count
+        let kr = buf.withUnsafeMutableBytes {
+            IOConnectCallStructMethod(connect, 3, nil, 0, $0.baseAddress, &size)
+        }
+        guard kr == KERN_SUCCESS else { throw VPCError.fanControlFailed("Fan status", kr) }
+        guard let status = FanControlStatus(rawBytes: Array(buf.prefix(size))) else {
+            throw VPCError.fanControlFailed("Fan status decode", IOErr.badArgument)
+        }
+        return status
+    }
+
+    /// Sets manual Fan 1 / Fan 2 targets with a kernel watchdog lease (clamped to 2..15 s).
+    /// Passing `0` returns that fan to EC automatic control.
+    @discardableResult
+    public func setFanTargets(
+        fan1RPM: Int,
+        fan2RPM: Int,
+        ttlSeconds: Int,
+        bindToClient: Bool = true
+    ) throws -> (fan1RPM: Int, fan2RPM: Int) {
+        let flags: UInt64 = bindToClient ? UInt64(FanControlStatus.setFlagBindToClient) : 0
+        var input: [UInt64] = [
+            UInt64(max(0, fan1RPM)),
+            UInt64(max(0, fan2RPM)),
+            UInt64(max(0, ttlSeconds)),
+            flags,
+        ]
+        var output: [UInt64] = [0, 0]
+        var count: UInt32 = 2
+        let kr = IOConnectCallScalarMethod(connect, 4, &input, 4, &output, &count)
+        guard kr == KERN_SUCCESS else { throw VPCError.fanControlFailed("Set fan targets", kr) }
+        return (Int(output[0]), Int(output[1]))
+    }
+
+    /// Toggles firmware FullSpeed mode (`0x04020000`). If `ttlSeconds > 0`, FullSpeed is held under
+    /// the kernel lease watchdog and auto-clears on expiry or disconnect.
+    @discardableResult
+    public func setFanFullSpeed(_ on: Bool, ttlSeconds: Int = 0, bindToClient: Bool = false) throws -> Bool {
+        let flags: UInt64 = bindToClient ? UInt64(FanControlStatus.setFlagBindToClient) : 0
+        var input: [UInt64] = [on ? 1 : 0, UInt64(max(0, ttlSeconds)), flags]
+        var output: UInt64 = 0
+        var count: UInt32 = 1
+        let kr = IOConnectCallScalarMethod(connect, 5, &input, 3, &output, &count)
+        guard kr == KERN_SUCCESS else { throw VPCError.fanControlFailed("FullSpeed", kr) }
+        return output != 0
+    }
+
+    /// Immediately writes 0 to Fan 1 & Fan 2, turns off FullSpeed, and returns cooling to the EC.
+    public func releaseFanControl() throws {
+        var count: UInt32 = 0
+        let kr = IOConnectCallScalarMethod(connect, 6, nil, 0, nil, &count)
+        guard kr == KERN_SUCCESS else { throw VPCError.fanControlFailed("Release fan control", kr) }
     }
 }
