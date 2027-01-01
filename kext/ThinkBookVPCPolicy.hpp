@@ -36,10 +36,12 @@ static constexpr uint32_t kTBFanMaxTTLSeconds          = 15;
 static constexpr uint32_t kTBFanStepRPM                = 100;
 static constexpr uint32_t kTBFanSanityMinRPM           = 500;
 static constexpr uint32_t kTBFanSanityMaxRPM           = 10000;
-static constexpr uint32_t kTBFanEmergencyCPUTempC      = 95;
+// Ryzen 9 8945HX has TjMax = 100°C and regularly reaches 95-99°C under normal load.
+static constexpr uint32_t kTBFanEmergencyCPUTempC      = 100;
 static constexpr uint32_t kTBFanEmergencyGPUTempC      = 87;
-static constexpr uint32_t kTBFanEmergencyClearCPUTempC = 88;
+static constexpr uint32_t kTBFanEmergencyClearCPUTempC = 93;
 static constexpr uint32_t kTBFanEmergencyClearGPUTempC = 80;
+static constexpr uint32_t kTBFanEmergencyMinFloorPct   = 80;
 
 enum TBFanStatusFlags : uint32_t {
     kTBFanFlagSupported          = 1U << 0,
@@ -120,6 +122,17 @@ static inline bool isOverheatCleared(uint32_t cpuTempC, uint32_t gpuTempC) {
     bool cpuOk = (cpuTempC == 0) || (cpuTempC <= kTBFanEmergencyClearCPUTempC);
     bool gpuOk = (gpuTempC == 0) || (gpuTempC <= kTBFanEmergencyClearGPUTempC);
     return cpuOk && gpuOk;
+}
+
+static inline uint32_t maxSafeFanRPM(uint32_t minRPM, uint32_t maxRPM) {
+    return sanitizeFanRPM(maxRPM, minRPM, maxRPM);
+}
+
+// Minimum allowed RPM (>= 80% maxRPM) while overheat emergency protection is active.
+static inline uint32_t emergencyMinFanRPM(uint32_t minRPM, uint32_t maxRPM) {
+    if (minRPM < kTBFanSanityMinRPM || maxRPM < minRPM || maxRPM > kTBFanSanityMaxRPM) return 0;
+    uint32_t pctTarget = (maxRPM * kTBFanEmergencyMinFloorPct + 99U) / 100U;
+    return sanitizeFanRPM(pctTarget, minRPM, maxRPM);
 }
 
 // ---------------------------------------------------------------------------

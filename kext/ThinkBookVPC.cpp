@@ -676,7 +676,7 @@ void local_thinkbook_VPC::restoreECAutoLocked(uint32_t reason, bool forceClearFu
         if (fan2Writable && (hadLease || reason == kTBFanReleaseManual || reason == kTBFanReleaseSleep || reason == kTBFanReleaseShutdown)) {
             wmaeSetLocked(kTBFanAttrFan2RPM, 0);
         }
-        if (fanFullSpeedWritable && (forceClearFullSpeed || fanFullSpeedLeaseHeld)) {
+        if (fanFullSpeedWritable && (forceClearFullSpeed || fanFullSpeedLeaseHeld || fanEmergencyOverheat)) {
             wmaeSetLocked(kTBFanAttrFullSpeed, 0);
         }
     }
@@ -697,20 +697,39 @@ void local_thinkbook_VPC::restoreECAutoLocked(uint32_t reason, bool forceClearFu
 void local_thinkbook_VPC::onFanWatchdogLocked() {
     if (!fanLeaseActive) return;
 
-    uint32_t cpu = 0, gpu = 0;
-    readECSensorsForGuard(&cpu, &gpu, nullptr, nullptr);
-    if (isOverheatEmergency(cpu, gpu)) {
-        fanEmergencyOverheat = true;
-        LOG("fan watchdog OVERHEAT EMERGENCY (CPU=%uC GPU=%uC): returning fans to EC auto", cpu, gpu);
-        restoreECAutoLocked(kTBFanReleaseOverheat, false);
-        return;
-    }
-
+    // 1. Hard lease expiry always takes priority to preserve zero-lockup safety.
     uint64_t now = monotonicNowNS();
     if (now >= fanLeaseDeadlineNS) {
         LOG("fan watchdog lease expired (%us): returning fans to EC auto", fanLeaseTTLSeconds);
-        restoreECAutoLocked(kTBFanReleaseTimeout, false);
+        restoreECAutoLocked(kTBFanReleaseTimeout, true);
         return;
+    }
+
+    // 2. Overheat emergency guard (CPU >= 100°C or GPU >= 87°C):
+    // Boost both fans to maxRPM (5500) instead of handing back to a slower EC curve.
+    uint32_t cpu = 0, gpu = 0;
+    readECSensorsForGuard(&cpu, &gpu, nullptr, nullptr);
+    if (isOverheatEmergency(cpu, gpu)) {
+        uint32_t max1 = fan1Writable ? maxSafeFanRPM(fan1MinRPM, fan1MaxRPM) : 0;
+        uint32_t max2 = fan2Writable ? maxSafeFanRPM(fan2MinRPM, fan2MaxRPM) : 0;
+        bool needBoost = !fanEmergencyOverheat ||
+                         (fan1Writable && fanTarget1RPM < max1) ||
+                         (fan2Writable && fanTarget2RPM < max2);
+        fanEmergencyOverheat = true;
+        if (needBoost) {
+            LOG("fan watchdog OVERHEAT EMERGENCY (CPU=%uC GPU=%uC): boosting fans to max RPM (%u/%u)",
+                cpu, gpu, max1, max2);
+            if (fanFullSpeedWritable) wmaeSetLocked(kTBFanAttrFullSpeed, 1);
+            if (fan1Writable) { wmaeSetLocked(kTBFanAttrFan1RPM, max1); fanTarget1RPM = max1; }
+            if (fan2Writable) { wmaeSetLocked(kTBFanAttrFan2RPM, max2); fanTarget2RPM = max2; }
+            publishFanPropertiesLocked();
+        }
+    } else if (fanEmergencyOverheat && isOverheatCleared(cpu, gpu)) {
+        fanEmergencyOverheat = false;
+        if (fanFullSpeedWritable && !fanFullSpeedLeaseHeld) {
+            wmaeSetLocked(kTBFanAttrFullSpeed, 0);
+        }
+        publishFanPropertiesLocked();
     }
 
     scheduleWatchdogLocked();
@@ -758,9 +777,12 @@ IOReturn local_thinkbook_VPC::fanActionGetStatus(OSObject *owner, void *a0, void
     uint32_t cpu = 0, gpu = 0, ecFan1 = 0, ecFan2 = 0;
     self->readECSensorsForGuard(&cpu, &gpu, &ecFan1, &ecFan2);
 
-    // Auto-clear overheat emergency lockout once temperatures safely drop below hysteresis threshold.
+    // Auto-clear overheat emergency boost once temperatures drop below cooldown threshold.
     if (self->fanEmergencyOverheat && isOverheatCleared(cpu, gpu)) {
         self->fanEmergencyOverheat = false;
+        if (self->fanFullSpeedWritable && !self->fanFullSpeedLeaseHeld) {
+            self->wmaeSetLocked(kTBFanAttrFullSpeed, 0);
+        }
         self->publishFanPropertiesLocked();
     }
 
@@ -802,8 +824,11 @@ IOReturn local_thinkbook_VPC::fanActionGetStatus(OSObject *owner, void *a0, void
         st->fan1ActualRPM = v;
     if (self->fan2Writable && self->wmaeGetLocked(kTBFanAttrFan2RPM, &v) == kIOReturnSuccess)
         st->fan2ActualRPM = v;
-    if (self->fanFullSpeedWritable && self->wmaeGetLocked(kTBFanAttrFullSpeed, &v) == kIOReturnSuccess)
+    if (self->fanFullSpeedLeaseHeld) {
+        st->fullSpeed = 1;
+    } else if (self->fanFullSpeedWritable && self->wmaeGetLocked(kTBFanAttrFullSpeed, &v) == kIOReturnSuccess) {
         st->fullSpeed = v ? 1 : 0;
+    }
 
     return kIOReturnSuccess;
 }
@@ -814,9 +839,9 @@ IOReturn local_thinkbook_VPC::fanActionSetTargets(OSObject *owner, void *a0, voi
     if (!self || !req) return kIOReturnBadArgument;
     if (!self->probeFanCapabilitiesLocked()) return kIOReturnUnsupported;
 
-    // Requesting (0, 0) always returns control cleanly to EC auto, even during overheat.
+    // Requesting (0, 0) always returns control cleanly to EC auto.
     if (req->fan1RPM == 0 && req->fan2RPM == 0) {
-        self->restoreECAutoLocked(kTBFanReleaseManual, false);
+        self->restoreECAutoLocked(kTBFanReleaseManual, true);
         req->applied1 = 0;
         req->applied2 = 0;
         return kIOReturnSuccess;
@@ -826,31 +851,43 @@ IOReturn local_thinkbook_VPC::fanActionSetTargets(OSObject *owner, void *a0, voi
         return kIOReturnUnsupported;
     }
 
-    uint32_t cpu = 0, gpu = 0;
-    self->readECSensorsForGuard(&cpu, &gpu, nullptr, nullptr);
-    if (isOverheatEmergency(cpu, gpu)) {
-        self->fanEmergencyOverheat = true;
-        LOG("fan set refused: overheat emergency (CPU=%uC GPU=%uC)", cpu, gpu);
-        self->restoreECAutoLocked(kTBFanReleaseOverheat, false);
-        return kIOReturnNotPermitted;
-    }
-    if (self->fanEmergencyOverheat) {
-        if (isOverheatCleared(cpu, gpu)) {
-            self->fanEmergencyOverheat = false;
-        } else {
-            LOG("fan set refused: overheat cooldown active (CPU=%uC GPU=%uC)", cpu, gpu);
-            return kIOReturnNotPermitted;
-        }
-    }
-
     uint32_t t1 = self->fan1Writable ? sanitizeFanRPM(req->fan1RPM, self->fan1MinRPM, self->fan1MaxRPM) : 0;
     uint32_t t2 = self->fan2Writable ? sanitizeFanRPM(req->fan2RPM, self->fan2MinRPM, self->fan2MaxRPM) : 0;
     uint32_t ttl = clampFanLeaseTTL(req->ttlSeconds);
 
-    // Ensure FullSpeed is off before applying manual RPM targets so EC honors them.
+    uint32_t max1 = self->fan1Writable ? maxSafeFanRPM(self->fan1MinRPM, self->fan1MaxRPM) : 0;
+    uint32_t max2 = self->fan2Writable ? maxSafeFanRPM(self->fan2MinRPM, self->fan2MaxRPM) : 0;
+    uint32_t floor1 = self->fan1Writable ? emergencyMinFanRPM(self->fan1MinRPM, self->fan1MaxRPM) : 0;
+    uint32_t floor2 = self->fan2Writable ? emergencyMinFanRPM(self->fan2MinRPM, self->fan2MaxRPM) : 0;
+
+    uint32_t cpu = 0, gpu = 0;
+    self->readECSensorsForGuard(&cpu, &gpu, nullptr, nullptr);
+    bool emergencyBoosted = false;
+    if (isOverheatEmergency(cpu, gpu)) {
+        // Active overheat (CPU >= 100°C or GPU >= 87°C): force maxRPM cooling rather than slow EC.
+        self->fanEmergencyOverheat = true;
+        t1 = max1;
+        t2 = max2;
+        emergencyBoosted = true;
+        LOG("fan overheat emergency (CPU=%uC GPU=%uC): boosting targets to max RPM (%u/%u)", cpu, gpu, t1, t2);
+    } else if (self->fanEmergencyOverheat) {
+        if (isOverheatCleared(cpu, gpu)) {
+            self->fanEmergencyOverheat = false;
+        } else if ((self->fan1Writable && t1 < floor1) || (self->fan2Writable && t2 < floor2)) {
+            // During cooldown (above 93°C CPU / 80°C GPU), forbid low-speed lock (< 80% maxRPM) and boost to maxRPM.
+            t1 = max1;
+            t2 = max2;
+            emergencyBoosted = true;
+            LOG("fan overheat cooldown (CPU=%uC GPU=%uC): low-speed request boosted to max RPM (%u/%u)", cpu, gpu, t1, t2);
+        }
+    }
+
+    // Set FullSpeed flag during emergency boost; otherwise clear stale FullSpeed so EC honors RPM targets.
     if (self->fanFullSpeedWritable) {
         uint32_t fs = 0;
-        if (self->wmaeGetLocked(kTBFanAttrFullSpeed, &fs) == kIOReturnSuccess && fs != 0) {
+        if (emergencyBoosted) {
+            self->wmaeSetLocked(kTBFanAttrFullSpeed, 1);
+        } else if (self->wmaeGetLocked(kTBFanAttrFullSpeed, &fs) == kIOReturnSuccess && fs != 0) {
             self->wmaeSetLocked(kTBFanAttrFullSpeed, 0);
         }
     }
@@ -861,7 +898,7 @@ IOReturn local_thinkbook_VPC::fanActionSetTargets(OSObject *owner, void *a0, voi
                       : r1;
     if (r1 != kIOReturnSuccess || r2 != kIOReturnSuccess) {
         LOG("fan WMAE set failed (r1=0x%x r2=0x%x): restoring EC auto", r1, r2);
-        self->restoreECAutoLocked(kTBFanReleaseManual, false);
+        self->restoreECAutoLocked(kTBFanReleaseManual, true);
         return r1 != kIOReturnSuccess ? r1 : r2;
     }
 
@@ -884,52 +921,46 @@ IOReturn local_thinkbook_VPC::fanActionSetFullSpeed(OSObject *owner, void *a0, v
     auto *self = OSDynamicCast(local_thinkbook_VPC, owner);
     auto *req = (FanSetFullSpeedArgs *)a0;
     if (!self || !req) return kIOReturnBadArgument;
-    if (!self->probeFanCapabilitiesLocked() || !self->fanFullSpeedWritable) return kIOReturnUnsupported;
+    if (!self->probeFanCapabilitiesLocked()) return kIOReturnUnsupported;
+    if (!self->fanFullSpeedWritable && !self->fan1Writable && !self->fan2Writable) return kIOReturnUnsupported;
 
     uint32_t enable = req->enable ? 1U : 0U;
     if (enable) {
-        // Clear any manual RPM targets first so EC switches cleanly to FullSpeed.
-        if (self->fan1Writable && self->fanTarget1RPM != 0) self->wmaeSetLocked(kTBFanAttrFan1RPM, 0);
-        if (self->fan2Writable && self->fanTarget2RPM != 0) self->wmaeSetLocked(kTBFanAttrFan2RPM, 0);
-        self->fanTarget1RPM = 0;
-        self->fanTarget2RPM = 0;
+        // FullSpeed is never blocked by overheat protection (it IS maximum cooling).
+        // On 21U0 in Intelligent Cooling mode, WMAE 0x04020000 (EC0.FNST=1) alone is ignored by
+        // the EC, so also drive Fan 1 & Fan 2 explicitly to WQAB maxRPM under the watchdog lease.
+        uint32_t max1 = self->fan1Writable ? maxSafeFanRPM(self->fan1MinRPM, self->fan1MaxRPM) : 0;
+        uint32_t max2 = self->fan2Writable ? maxSafeFanRPM(self->fan2MinRPM, self->fan2MaxRPM) : 0;
+        uint32_t ttl = clampFanLeaseTTL(req->ttlSeconds > 0 ? req->ttlSeconds : kTBFanMaxTTLSeconds);
 
-        IOReturn r = self->wmaeSetLocked(kTBFanAttrFullSpeed, 1);
-        if (r != kIOReturnSuccess) return r;
-
-        if (req->ttlSeconds > 0) {
-            uint32_t ttl = clampFanLeaseTTL(req->ttlSeconds);
-            self->fanLeaseActive = true;
-            self->fanFullSpeedLeaseHeld = true;
-            self->fanLeaseTTLSeconds = ttl;
-            self->fanLeaseDeadlineNS = monotonicNowNS() + (uint64_t)ttl * 1000000000ULL;
-            self->fanLeaseOwner = (req->flags & kTBFanSetBindToClient) ? req->client : nullptr;
-            self->scheduleWatchdogLocked();
-        } else {
-            if (self->fanTimer) self->fanTimer->cancelTimeout();
-            self->fanLeaseActive = false;
-            self->fanFullSpeedLeaseHeld = false;
-            self->fanLeaseTTLSeconds = 0;
-            self->fanLeaseDeadlineNS = 0;
-            self->fanLeaseOwner = nullptr;
+        if (self->fanFullSpeedWritable) {
+            self->wmaeSetLocked(kTBFanAttrFullSpeed, 1);
         }
+        IOReturn r1 = self->fan1Writable ? self->wmaeSetLocked(kTBFanAttrFan1RPM, max1) : kIOReturnSuccess;
+        IOReturn r2 = (r1 == kIOReturnSuccess && self->fan2Writable)
+                          ? self->wmaeSetLocked(kTBFanAttrFan2RPM, max2)
+                          : r1;
+        if (r1 != kIOReturnSuccess || r2 != kIOReturnSuccess) {
+            LOG("fan FullSpeed WMAE set failed (r1=0x%x r2=0x%x): restoring EC auto", r1, r2);
+            self->restoreECAutoLocked(kTBFanReleaseManual, true);
+            return r1 != kIOReturnSuccess ? r1 : r2;
+        }
+
+        self->fanTarget1RPM = max1;
+        self->fanTarget2RPM = max2;
+        self->fanLeaseActive = true;
+        self->fanFullSpeedLeaseHeld = true;
+        self->fanLeaseTTLSeconds = ttl;
+        self->fanLeaseDeadlineNS = monotonicNowNS() + (uint64_t)ttl * 1000000000ULL;
+        self->fanLeaseOwner = (req->flags & kTBFanSetBindToClient) ? req->client : nullptr;
         self->publishFanPropertiesLocked();
+        self->scheduleWatchdogLocked();
         req->applied = 1;
         return kIOReturnSuccess;
     }
 
-    IOReturn r = self->wmaeSetLocked(kTBFanAttrFullSpeed, 0);
-    if (r != kIOReturnSuccess) return r;
-    if (self->fanFullSpeedLeaseHeld) {
-        if (self->fanTimer) self->fanTimer->cancelTimeout();
-        self->fanLeaseActive = false;
-        self->fanFullSpeedLeaseHeld = false;
-        self->fanLeaseTTLSeconds = 0;
-        self->fanLeaseDeadlineNS = 0;
-        self->fanLeaseOwner = nullptr;
-        self->fanLastReleaseReason = kTBFanReleaseManual;
-    }
-    self->publishFanPropertiesLocked();
+    // Disabling FullSpeed writes 0 to Fan 1, Fan 2, and FullSpeed to cleanly return control to EC.
+    self->restoreECAutoLocked(kTBFanReleaseManual, true);
     req->applied = 0;
     return kIOReturnSuccess;
 }

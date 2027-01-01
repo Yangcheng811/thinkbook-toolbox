@@ -811,6 +811,9 @@ final class ToolboxModel: ObservableObject {
         if fanConfig.mode == .fullSpeed {
             do {
                 _ = try d.vpc.setFanFullSpeed(true, ttlSeconds: Self.fanLeaseTTLSeconds, bindToClient: true)
+                if let st = fanStatus {
+                    fanComputedTargets = (st.fan1MaxRPM, st.fan2MaxRPM)
+                }
                 fanError = nil
             } catch {
                 fanError = "\(error)"
@@ -855,11 +858,7 @@ final class ToolboxModel: ObservableObject {
             fan2Range: f2Range
         )
         switch eval {
-        case .emergencyOverheat:
-            fanComputedTargets = (0, 0)
-            try? d.vpc.releaseFanControl()
-            fanError = nil
-        case .targets(let r1, let r2):
+        case .emergencyMaxCooling(let r1, let r2, _, _), .targets(let r1, let r2):
             fanComputedTargets = (r1, r2)
             do {
                 _ = try d.vpc.setFanTargets(

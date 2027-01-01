@@ -22,7 +22,8 @@ tbctl — ThinkBook toolbox command line
   tbctl gpu [watch [seconds]]                   live RTX GPU telemetry via NullMoth NVRM RUSD (pure user-space)
   tbctl fan status                              show WMI dual-fan capabilities, WQAB RPM range, speeds & lease
   tbctl fan auto                                immediately return Fan 1 & Fan 2 (and FullSpeed) to EC auto
-  tbctl fan fullspeed on|off [--ttl <2-15>]     toggle firmware FullSpeed mode (optional kernel lease TTL)
+  tbctl fan fullspeed on|off [--ttl <2-15>] [--hold]
+                                                toggle max-RPM FullSpeed mode (drives Fan 1 & 2 to maxRPM under lease)
   tbctl fan set <rpm1> <rpm2> [--ttl <2-15>] [--hold]
                                                 set Fan 1 & Fan 2 target RPMs (0 = EC auto; kernel watchdog auto-returns)
   tbctl efi-check [discrete|hybrid] [--beta|--stable]
@@ -432,10 +433,10 @@ do {
         }
         if let fan = try? tb.vpc.readFanStatus(), fan.supported {
             let modeDesc: String
-            if fan.emergencyOverheat {
-                modeDesc = "OVERHEAT -> EC auto"
-            } else if fan.fullSpeed {
-                modeDesc = "FullSpeed"
+            if fan.fullSpeed {
+                modeDesc = String(format: "FullSpeed %d/%d RPM", fan.fan1TargetRPM > 0 ? fan.fan1TargetRPM : fan.fan1MaxRPM, fan.fan2TargetRPM > 0 ? fan.fan2TargetRPM : fan.fan2MaxRPM)
+            } else if fan.emergencyOverheat {
+                modeDesc = "OVERHEAT -> max cooling"
             } else if fan.leaseActive {
                 modeDesc = String(format: "manual %d/%d RPM (lease %.1fs/%ds)", fan.fan1TargetRPM, fan.fan2TargetRPM, fan.leaseRemainingSeconds, fan.leaseTTLSeconds)
             } else {
@@ -529,7 +530,7 @@ do {
                     print("Watchdog lease    inactive (EC automatic control)")
                 }
                 if st.emergencyOverheat {
-                    print("Overheat guard    ACTIVE (CPU ≥ 95°C or GPU ≥ 87°C; returned to EC auto)")
+                    print("Overheat guard    ACTIVE (CPU ≥ 100°C or GPU ≥ 87°C; boosted to max RPM)")
                 }
                 if st.lastReleaseReason != .none {
                     print("Last handback     \(st.lastReleaseReason.title)")
@@ -544,18 +545,29 @@ do {
         case "fullspeed":
             guard args.count >= 3 else { fail(usage) }
             let on = onOff(args[2])
-            var ttl = 0
+            var ttl = 15
+            var hold = false
             var idx = 3
             while idx < args.count {
                 if args[idx] == "--ttl", idx + 1 < args.count, let v = Int(args[idx + 1]) {
                     ttl = v; idx += 2
+                } else if args[idx] == "--hold" {
+                    hold = true; idx += 1
                 } else { fail(usage) }
             }
-            let applied = try tb.vpc.setFanFullSpeed(on, ttlSeconds: ttl, bindToClient: false)
-            if applied && ttl > 0 {
-                print("FullSpeed: on (kernel lease clamped to \(min(max(ttl, 2), 15))s)")
+            let clampedTTL = min(max(ttl, 2), 15)
+            let applied = try tb.vpc.setFanFullSpeed(on, ttlSeconds: on ? clampedTTL : 0, bindToClient: on && hold)
+            if applied && hold {
+                print("FullSpeed: on (max RPM, client-bound lease \(clampedTTL)s; renewing every 2s — Ctrl-C or kill -9 returns immediately to EC)")
+                fflush(stdout)
+                while true {
+                    Thread.sleep(forTimeInterval: 2.0)
+                    _ = try tb.vpc.setFanFullSpeed(true, ttlSeconds: clampedTTL, bindToClient: true)
+                }
+            } else if applied {
+                print("FullSpeed: on (max RPM, kernel lease \(clampedTTL)s; watchdog auto-returns to EC — use --hold to sustain)")
             } else {
-                print("FullSpeed: \(applied ? "on" : "off")")
+                print("FullSpeed: off (returned to EC automatic control)")
             }
         case "set":
             guard args.count >= 4, let r1 = Int(args[2]), let r2 = Int(args[3]), r1 >= 0, r2 >= 0 else { fail(usage) }

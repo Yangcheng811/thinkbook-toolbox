@@ -189,27 +189,27 @@ public enum FanCurvePreset: String, CaseIterable, Identifiable, Codable, Sendabl
         switch self {
         case .quiet:
             raw = [
-                FanCurvePoint(tempC: 45, rpm: 1700),
-                FanCurvePoint(tempC: 60, rpm: 2100),
-                FanCurvePoint(tempC: 72, rpm: 2800),
-                FanCurvePoint(tempC: 82, rpm: 3700),
-                FanCurvePoint(tempC: 90, rpm: 4700),
+                FanCurvePoint(tempC: 45, rpm: minRPM),
+                FanCurvePoint(tempC: 62, rpm: minRPM + (maxRPM - minRPM) * 18 / 100),
+                FanCurvePoint(tempC: 75, rpm: minRPM + (maxRPM - minRPM) * 42 / 100),
+                FanCurvePoint(tempC: 86, rpm: minRPM + (maxRPM - minRPM) * 72 / 100),
+                FanCurvePoint(tempC: 95, rpm: maxRPM),
             ]
         case .balanced, .custom:
             raw = [
-                FanCurvePoint(tempC: 45, rpm: 1900),
-                FanCurvePoint(tempC: 60, rpm: 2500),
-                FanCurvePoint(tempC: 72, rpm: 3300),
-                FanCurvePoint(tempC: 82, rpm: 4300),
-                FanCurvePoint(tempC: 90, rpm: 5100),
+                FanCurvePoint(tempC: 45, rpm: minRPM + (maxRPM - minRPM) * 8 / 100),
+                FanCurvePoint(tempC: 62, rpm: minRPM + (maxRPM - minRPM) * 28 / 100),
+                FanCurvePoint(tempC: 75, rpm: minRPM + (maxRPM - minRPM) * 52 / 100),
+                FanCurvePoint(tempC: 85, rpm: minRPM + (maxRPM - minRPM) * 80 / 100),
+                FanCurvePoint(tempC: 92, rpm: maxRPM),
             ]
         case .aggressive:
             raw = [
-                FanCurvePoint(tempC: 45, rpm: 2400),
-                FanCurvePoint(tempC: 58, rpm: 3300),
-                FanCurvePoint(tempC: 70, rpm: 4300),
-                FanCurvePoint(tempC: 80, rpm: 5100),
-                FanCurvePoint(tempC: 88, rpm: 5100),
+                FanCurvePoint(tempC: 45, rpm: minRPM + (maxRPM - minRPM) * 22 / 100),
+                FanCurvePoint(tempC: 60, rpm: minRPM + (maxRPM - minRPM) * 48 / 100),
+                FanCurvePoint(tempC: 72, rpm: minRPM + (maxRPM - minRPM) * 76 / 100),
+                FanCurvePoint(tempC: 82, rpm: maxRPM),
+                FanCurvePoint(tempC: 90, rpm: maxRPM),
             ]
         }
         return FanCurve(points: raw).normalized(minRPM: minRPM, maxRPM: maxRPM)
@@ -220,27 +220,27 @@ public enum FanCurvePreset: String, CaseIterable, Identifiable, Codable, Sendabl
         switch self {
         case .quiet:
             raw = [
-                FanCurvePoint(tempC: 45, rpm: 1700),
-                FanCurvePoint(tempC: 58, rpm: 2100),
-                FanCurvePoint(tempC: 68, rpm: 2900),
-                FanCurvePoint(tempC: 78, rpm: 3900),
-                FanCurvePoint(tempC: 84, rpm: 4800),
+                FanCurvePoint(tempC: 45, rpm: minRPM),
+                FanCurvePoint(tempC: 58, rpm: minRPM + (maxRPM - minRPM) * 18 / 100),
+                FanCurvePoint(tempC: 68, rpm: minRPM + (maxRPM - minRPM) * 42 / 100),
+                FanCurvePoint(tempC: 78, rpm: minRPM + (maxRPM - minRPM) * 74 / 100),
+                FanCurvePoint(tempC: 85, rpm: maxRPM),
             ]
         case .balanced, .custom:
             raw = [
-                FanCurvePoint(tempC: 45, rpm: 1900),
-                FanCurvePoint(tempC: 58, rpm: 2600),
-                FanCurvePoint(tempC: 68, rpm: 3500),
-                FanCurvePoint(tempC: 78, rpm: 4500),
-                FanCurvePoint(tempC: 84, rpm: 5100),
+                FanCurvePoint(tempC: 45, rpm: minRPM + (maxRPM - minRPM) * 8 / 100),
+                FanCurvePoint(tempC: 58, rpm: minRPM + (maxRPM - minRPM) * 28 / 100),
+                FanCurvePoint(tempC: 68, rpm: minRPM + (maxRPM - minRPM) * 54 / 100),
+                FanCurvePoint(tempC: 78, rpm: minRPM + (maxRPM - minRPM) * 82 / 100),
+                FanCurvePoint(tempC: 84, rpm: maxRPM),
             ]
         case .aggressive:
             raw = [
-                FanCurvePoint(tempC: 45, rpm: 2400),
-                FanCurvePoint(tempC: 56, rpm: 3400),
-                FanCurvePoint(tempC: 68, rpm: 4400),
-                FanCurvePoint(tempC: 76, rpm: 5100),
-                FanCurvePoint(tempC: 82, rpm: 5100),
+                FanCurvePoint(tempC: 45, rpm: minRPM + (maxRPM - minRPM) * 22 / 100),
+                FanCurvePoint(tempC: 56, rpm: minRPM + (maxRPM - minRPM) * 50 / 100),
+                FanCurvePoint(tempC: 68, rpm: minRPM + (maxRPM - minRPM) * 78 / 100),
+                FanCurvePoint(tempC: 76, rpm: maxRPM),
+                FanCurvePoint(tempC: 82, rpm: maxRPM),
             ]
         }
         return FanCurve(points: raw).normalized(minRPM: minRPM, maxRPM: maxRPM)
@@ -260,7 +260,7 @@ public struct FanCurvePoint: Equatable, Codable, Sendable {
 /// Piecewise linear temperature-to-RPM fan curve with 100 RPM quantization and range clamping.
 public struct FanCurve: Equatable, Codable, Sendable {
     public static let minTempC = 30
-    public static let maxTempC = 95
+    public static let maxTempC = 100
     public static let stepRPM = 100
 
     public var points: [FanCurvePoint]
@@ -378,16 +378,17 @@ public struct FanControlConfig: Equatable, Codable, Sendable {
 
 public enum FanEvaluationResult: Equatable, Sendable {
     case targets(fan1RPM: Int, fan2RPM: Int)
-    /// CPU or GPU exceeded emergency temperature threshold; return control to EC immediately.
-    case emergencyOverheat(cpuTempC: Double, gpuTempC: Double)
+    /// CPU or GPU exceeded emergency temperature threshold; boost both fans to maxRPM for active cooling.
+    case emergencyMaxCooling(fan1RPM: Int, fan2RPM: Int, cpuTempC: Double, gpuTempC: Double)
 }
 
 /// Evaluates dual-fan curves with asymmetric hysteresis (instant spin-up on heating,
-/// `hysteresisC` drop required before spinning down) and user-space overheat emergency guard.
+/// `hysteresisC` drop required before spinning down) and overheat max-cooling protection.
 public struct FanCurveEvaluator: Sendable {
-    public static let emergencyCPUTempC: Double      = 95.0
+    // Ryzen 9 8945HX has TjMax = 100°C and regularly reaches 95–99°C under burst loads.
+    public static let emergencyCPUTempC: Double      = 100.0
     public static let emergencyGPUTempC: Double      = 87.0
-    public static let emergencyClearCPUTempC: Double = 88.0
+    public static let emergencyClearCPUTempC: Double = 93.0
     public static let emergencyClearGPUTempC: Double = 80.0
 
     public var hysteresisC: Double
@@ -416,13 +417,15 @@ public struct FanCurveEvaluator: Sendable {
         fan2Range: ClosedRange<Int>
     ) -> FanEvaluationResult {
         let effectiveGPU = (gpuTempC ?? 0) > 0 ? (gpuTempC ?? cpuTempC) : cpuTempC
+        let max1 = FanCurve.quantizeRPM(fan1Range.upperBound, minRPM: fan1Range.lowerBound, maxRPM: fan1Range.upperBound)
+        let max2 = FanCurve.quantizeRPM(fan2Range.upperBound, minRPM: fan2Range.lowerBound, maxRPM: fan2Range.upperBound)
 
-        // Mirror kernel overheat emergency guard + hysteresis cooldown.
+        // Mirror kernel overheat emergency protection (boost to maxRPM instead of dropping to slow EC).
         if cpuTempC >= Self.emergencyCPUTempC || ((gpuTempC ?? 0) >= Self.emergencyGPUTempC) {
             emergencyLatched = true
             fan1AnchorTempC = nil
             fan2AnchorTempC = nil
-            return .emergencyOverheat(cpuTempC: cpuTempC, gpuTempC: gpuTempC ?? 0)
+            return .emergencyMaxCooling(fan1RPM: max1, fan2RPM: max2, cpuTempC: cpuTempC, gpuTempC: gpuTempC ?? 0)
         }
         if emergencyLatched {
             let cpuSafe = cpuTempC <= Self.emergencyClearCPUTempC
@@ -430,7 +433,7 @@ public struct FanCurveEvaluator: Sendable {
             if cpuSafe && gpuSafe {
                 emergencyLatched = false
             } else {
-                return .emergencyOverheat(cpuTempC: cpuTempC, gpuTempC: gpuTempC ?? 0)
+                return .emergencyMaxCooling(fan1RPM: max1, fan2RPM: max2, cpuTempC: cpuTempC, gpuTempC: gpuTempC ?? 0)
             }
         }
 

@@ -115,38 +115,52 @@ final class FanControlTests: XCTestCase {
     }
 
     func testOverheatEmergencyLatchAndCooldown() {
-        let curve = FanCurvePreset.quiet.defaultFan1Curve(minRPM: 1700, maxRPM: 5100)
+        let curve = FanCurvePreset.quiet.defaultFan1Curve(minRPM: 1500, maxRPM: 5500)
         var eval = FanCurveEvaluator(hysteresisC: 3.5)
-        let range = 1700...5100
+        let range = 1500...5500
 
-        // CPU >= 95 triggers emergency
-        if case .emergencyOverheat = eval.evaluate(cpuTempC: 95, gpuTempC: 60, fan1Curve: curve, fan2Curve: curve, fan1Range: range, fan2Range: range) {
-            XCTAssertTrue(eval.emergencyLatched)
-        } else {
-            XCTFail("Expected CPU overheat emergency")
-        }
-
-        // Still latched at 90°C (> 88°C clear threshold)
-        if case .emergencyOverheat = eval.evaluate(cpuTempC: 90, gpuTempC: 60, fan1Curve: curve, fan2Curve: curve, fan1Range: range, fan2Range: range) {
-            XCTAssertTrue(eval.emergencyLatched)
-        } else {
-            XCTFail("Expected overheat latch to remain active at 90°C")
-        }
-
-        // Clears at 88°C / 78°C
-        if case .targets(let r1, let r2) = eval.evaluate(cpuTempC: 88, gpuTempC: 78, fan1Curve: curve, fan2Curve: curve, fan1Range: range, fan2Range: range) {
+        // 99°C is below Ryzen 9 8945HX 100°C threshold -> stays on custom curve (reaches maxRPM)
+        if case .targets(let r1, _) = eval.evaluate(cpuTempC: 99, gpuTempC: 60, fan1Curve: curve, fan2Curve: curve, fan1Range: range, fan2Range: range) {
             XCTAssertFalse(eval.emergencyLatched)
-            XCTAssertGreaterThanOrEqual(r1, 1700)
-            XCTAssertGreaterThanOrEqual(r2, 1700)
+            XCTAssertEqual(r1, 5500)
         } else {
-            XCTFail("Expected overheat latch to clear at 88/78°C")
+            XCTFail("Expected 99°C to stay on custom curve without triggering emergency")
         }
 
-        // GPU >= 87 triggers emergency
-        if case .emergencyOverheat = eval.evaluate(cpuTempC: 72, gpuTempC: 87, fan1Curve: curve, fan2Curve: curve, fan1Range: range, fan2Range: range) {
+        // CPU >= 100 triggers emergency max cooling (5500 RPM, NOT EC handback)
+        if case .emergencyMaxCooling(let r1, let r2, _, _) = eval.evaluate(cpuTempC: 100, gpuTempC: 60, fan1Curve: curve, fan2Curve: curve, fan1Range: range, fan2Range: range) {
             XCTAssertTrue(eval.emergencyLatched)
+            XCTAssertEqual(r1, 5500)
+            XCTAssertEqual(r2, 5500)
         } else {
-            XCTFail("Expected GPU overheat emergency")
+            XCTFail("Expected CPU 100°C overheat max cooling")
+        }
+
+        // Still latched at 94°C (> 93°C clear threshold)
+        if case .emergencyMaxCooling(let r1, let r2, _, _) = eval.evaluate(cpuTempC: 94, gpuTempC: 60, fan1Curve: curve, fan2Curve: curve, fan1Range: range, fan2Range: range) {
+            XCTAssertTrue(eval.emergencyLatched)
+            XCTAssertEqual(r1, 5500)
+            XCTAssertEqual(r2, 5500)
+        } else {
+            XCTFail("Expected overheat latch to remain active at 94°C")
+        }
+
+        // Clears at 93°C / 78°C
+        if case .targets(let r1, let r2) = eval.evaluate(cpuTempC: 93, gpuTempC: 78, fan1Curve: curve, fan2Curve: curve, fan1Range: range, fan2Range: range) {
+            XCTAssertFalse(eval.emergencyLatched)
+            XCTAssertGreaterThanOrEqual(r1, 1500)
+            XCTAssertGreaterThanOrEqual(r2, 1500)
+        } else {
+            XCTFail("Expected overheat latch to clear at 93/78°C")
+        }
+
+        // GPU >= 87 triggers emergency max cooling
+        if case .emergencyMaxCooling(let r1, let r2, _, _) = eval.evaluate(cpuTempC: 72, gpuTempC: 87, fan1Curve: curve, fan2Curve: curve, fan1Range: range, fan2Range: range) {
+            XCTAssertTrue(eval.emergencyLatched)
+            XCTAssertEqual(r1, 5500)
+            XCTAssertEqual(r2, 5500)
+        } else {
+            XCTFail("Expected GPU 87°C overheat max cooling")
         }
     }
 

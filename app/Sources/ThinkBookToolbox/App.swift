@@ -368,14 +368,15 @@ struct ToolboxContent: View {
     }
 
     private var fanControlRow: some View {
-        HStack(spacing: 8) {
+        let overheatHighlight = model.fanConfig.mode != .fullSpeed && (model.fanStatus?.emergencyOverheat == true || model.fanEvaluator.emergencyLatched)
+        return HStack(spacing: 8) {
             Image(systemName: "slider.horizontal.3")
                 .font(.caption)
-                .foregroundStyle(model.fanStatus?.emergencyOverheat == true ? .red : .teal)
+                .foregroundStyle(overheatHighlight ? .red : .teal)
                 .frame(width: 18)
             Text(fanModeCompactLabel)
                 .font(.caption)
-                .foregroundStyle(model.fanStatus?.emergencyOverheat == true ? .red : .secondary)
+                .foregroundStyle(overheatHighlight ? .red : .secondary)
                 .lineLimit(1)
             Spacer(minLength: 4)
             if model.fanControlAvailable,
@@ -396,12 +397,15 @@ struct ToolboxContent: View {
         if model.fanNeedsKextUpdate {
             return L("Fan control (kext 1.6.0+)")
         }
-        if model.fanStatus?.emergencyOverheat == true {
-            return L("Overheat · EC Auto")
+        if model.fanConfig.mode == .fullSpeed || model.fanStatus?.fullSpeed == true {
+            return L("Fan mode: Full Speed")
+        }
+        if model.fanStatus?.emergencyOverheat == true || model.fanEvaluator.emergencyLatched {
+            return L("Overheat · Max Cooling")
         }
         switch model.fanConfig.mode {
         case .auto:
-            return model.fanStatus?.fullSpeed == true ? L("Full Speed") : L("Fan mode: EC Auto")
+            return L("Fan mode: EC Auto")
         case .fullSpeed:
             return L("Fan mode: Full Speed")
         case .customCurve:

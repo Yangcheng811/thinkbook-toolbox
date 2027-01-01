@@ -75,6 +75,15 @@ struct FanControlWindowView: View {
         .onAppear { model.refreshFanStatus() }
     }
 
+    private var maxBoostDisplayRPM: Int {
+        max(fan1Range.upperBound, fan2Range.upperBound)
+    }
+
+    private var showingOverheatBanner: Bool {
+        guard model.fanConfig.mode != .fullSpeed else { return false }
+        return status?.emergencyOverheat == true || model.fanEvaluator.emergencyLatched
+    }
+
     // MARK: - Top Live Status Card
 
     private var statusHeaderCard: some View {
@@ -82,13 +91,13 @@ struct FanControlWindowView: View {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: "fan.fill")
                     .font(.title3)
-                    .foregroundStyle(status?.emergencyOverheat == true ? .red : .teal)
+                    .foregroundStyle(showingOverheatBanner ? .red : .teal)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Dual-Fan Control")
                         .font(.headline)
                     Text(leaseSummaryLine)
                         .font(.caption)
-                        .foregroundStyle(status?.emergencyOverheat == true ? .red : .secondary)
+                        .foregroundStyle(showingOverheatBanner ? .red : .secondary)
                 }
                 Spacer()
                 Button {
@@ -102,10 +111,10 @@ struct FanControlWindowView: View {
                 .disabled(!supported && model.fanConfig.mode == .auto)
             }
 
-            if status?.emergencyOverheat == true || model.fanEvaluator.emergencyLatched {
+            if showingOverheatBanner {
                 HStack(spacing: 8) {
                     Image(systemName: "flame.fill").foregroundStyle(.red)
-                    Text("Overheat emergency protection triggered (CPU ≥ 95°C or GPU ≥ 87°C). Cooling has been returned to the EC automatically.")
+                    Text(L("High-temperature max cooling protection active (CPU ≥ 100°C or GPU ≥ 87°C): fans boosted to %ld RPM.", maxBoostDisplayRPM))
                         .font(.caption)
                         .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
@@ -152,12 +161,13 @@ struct FanControlWindowView: View {
                 if let tgt = targetRPM {
                     Text(verbatim: "→ \(tgt) RPM")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.teal)
-                } else if status?.fullSpeed == true {
+                        .foregroundStyle(model.fanConfig.mode == .fullSpeed || status?.fullSpeed == true ? .orange : .teal)
+                }
+                if model.fanConfig.mode == .fullSpeed || status?.fullSpeed == true {
                     Text("Full Speed")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.orange)
-                } else {
+                } else if targetRPM == nil {
                     Text("EC Auto")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -175,6 +185,11 @@ struct FanControlWindowView: View {
     }
 
     private func displayedTarget(for fan: Int) -> Int? {
+        if model.fanConfig.mode == .fullSpeed || status?.fullSpeed == true {
+            let t = fan == 1 ? (status?.fan1TargetRPM ?? 0) : (status?.fan2TargetRPM ?? 0)
+            if t > 0 { return t }
+            return fan == 1 ? fan1Range.upperBound : fan2Range.upperBound
+        }
         if model.fanConfig.mode == .customCurve {
             let t = fan == 1 ? (status?.fan1TargetRPM ?? 0) : (status?.fan2TargetRPM ?? 0)
             if t > 0 { return t }
@@ -207,14 +222,14 @@ struct FanControlWindowView: View {
         if !st.supported {
             return L("Firmware does not expose writable Lenovo WMI fan attributes.")
         }
-        if st.emergencyOverheat {
-            return L("Kernel overheat protection active · EC controlling fans")
-        }
-        if st.fullSpeed {
+        if model.fanConfig.mode == .fullSpeed || st.fullSpeed {
             if st.leaseActive {
-                return L("Full Speed active · Kernel lease %.1fs / %lds", st.leaseRemainingSeconds, st.leaseTTLSeconds)
+                return L("Full Speed active (%ld RPM · Kernel lease %.1fs / %lds)", maxBoostDisplayRPM, st.leaseRemainingSeconds, st.leaseTTLSeconds)
             }
-            return L("Full Speed active (firmware maximum cooling)")
+            return L("Full Speed active (%ld RPM maximum cooling)", maxBoostDisplayRPM)
+        }
+        if st.emergencyOverheat || model.fanEvaluator.emergencyLatched {
+            return L("Max cooling protection active · Boosted to %ld RPM", maxBoostDisplayRPM)
         }
         if st.leaseActive {
             return L("Custom curve active · Kernel lease %.1fs / %lds", st.leaseRemainingSeconds, st.leaseTTLSeconds)
@@ -456,7 +471,7 @@ struct FanControlWindowView: View {
     private var safetyFooter: some View {
         HStack(spacing: 6) {
             Image(systemName: "shield.checkered").foregroundStyle(.teal)
-            Text("Kernel watchdog (10s lease) automatically returns cooling to the EC on app exit, crash, sleep, or overheat (CPU ≥ 95°C / GPU ≥ 87°C).")
+            Text("Kernel watchdog (10s lease) automatically returns cooling to the EC on app exit, crash, or sleep; at CPU ≥ 100°C / GPU ≥ 87°C fans automatically boost to max RPM.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -472,7 +487,7 @@ struct FanCurveChartView: View {
     let emergencyTempC: Double
 
     private let minTemp: Double = 30
-    private let maxTemp: Double = 100
+    private let maxTemp: Double = 104
 
     var body: some View {
         GeometryReader { geo in
@@ -575,7 +590,7 @@ struct FanCurveChartView: View {
                     .font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
                     .position(x: 20, y: inset.top + h - 4)
 
-                ForEach([40, 60, 80, 95], id: \.self) { t in
+                ForEach([40, 60, 80, 100], id: \.self) { t in
                     Text(verbatim: "\(t)°")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(Double(t) >= emergencyTempC ? .red : .secondary)

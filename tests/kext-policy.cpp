@@ -69,13 +69,17 @@ int main() {
     checkBool(clampFanLeaseTTL(60) == 15, "TTL 60 clamps to 15s");
 
     checkBool(!isOverheatEmergency(80, 75), "80/75 not overheat");
-    checkBool(isOverheatEmergency(95, 70), "CPU 95 triggers overheat");
+    checkBool(!isOverheatEmergency(99, 75), "CPU 99 (below 100 TjMax) not overheat");
+    checkBool(isOverheatEmergency(100, 70), "CPU 100 triggers overheat");
     checkBool(isOverheatEmergency(70, 87), "GPU 87 triggers overheat");
     checkBool(!isOverheatEmergency(255, 0), "invalid 255 ignored");
-    checkBool(!isOverheatCleared(90, 70), "CPU 90 still locked out");
-    checkBool(!isOverheatCleared(70, 82), "GPU 82 still locked out");
-    checkBool(isOverheatCleared(88, 80), "88/80 clears overheat");
-    checkBool(isOverheatCleared(85, 0), "85/0 clears overheat");
+    checkBool(!isOverheatCleared(94, 70), "CPU 94 still in overheat cooldown");
+    checkBool(!isOverheatCleared(70, 82), "GPU 82 still in overheat cooldown");
+    checkBool(isOverheatCleared(93, 80), "93/80 clears overheat");
+    checkBool(isOverheatCleared(90, 0), "90/0 clears overheat");
+    checkBool(maxSafeFanRPM(1500, 5500) == 5500, "maxSafeFanRPM 5500");
+    checkBool(emergencyMinFanRPM(1500, 5500) == 4400, "80% of 5500 is 4400 RPM");
+    checkBool(emergencyMinFanRPM(1700, 5100) == 4100, "80% of 5100 is 4100 RPM");
 
     // _WDG parser fixture (exact ACPI WMI 20-byte entries)
     const uint8_t wdgFixture[60] = {
