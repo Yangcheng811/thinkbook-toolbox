@@ -19,6 +19,7 @@ tbctl — ThinkBook toolbox command line
   tbctl color [install [file.icm] | off]        factory X-Rite color calibration for the panel
   tbctl fnq-bit [0-15|off]                      VPC event bit that means Fn+Q (G6 ADR defaults to bit 0)
   tbctl drivers [--report]                      hardware & driver status (or Markdown report), EFI partitions
+  tbctl gpu [watch [seconds]]                   live RTX GPU telemetry via NullMoth NVRM RUSD (pure user-space)
   tbctl efi-check [discrete|hybrid] [--beta|--stable]
                                                 check GitHub Releases for OpenCore EFI updates (G6 ADR)
   tbctl efi-verify <efi.zip> [sha256]           verify local EFI archive SHA-256 and OpenCore structure
@@ -104,6 +105,74 @@ if cmd == "color" {
             fail(usage)
         }
     } catch { fail("error: \(error)") }
+    exit(0)
+}
+if cmd == "gpu" {
+    func printGPU(_ s: NVRMTelemetrySample) {
+        let ver = s.kextVersion.map { "NullMoth NVRM \($0)" } ?? "NullMoth NVRM"
+        print("GPU               \(s.gpuName)  (\(ver) · \(s.layout.rawValue))")
+        if let t = s.temperatureC {
+            let memPart = s.memoryTemperatureC.map { String(format: "  (Memory %.1f°C)", $0) } ?? ""
+            print(String(format: "Temperature       %.1f°C%@", t, memPart))
+        }
+        if let w = s.powerDrawW {
+            let limPart = s.powerLimitW.map { String(format: " / %.1f W limit", $0) } ?? ""
+            print(String(format: "Power             %.2f W%@", w, limPart))
+        } else if let lim = s.powerLimitW {
+            print(String(format: "Power limit       %.1f W", lim))
+        }
+        if s.coreClockMHz != nil || s.memoryClockMHz != nil {
+            let core = s.coreClockMHz.map { "\($0) MHz" } ?? "—"
+            let mem = s.memoryClockMHz.map { "\($0) MHz" } ?? "—"
+            print("Clocks            Core \(core)  ·  Memory \(mem)")
+        }
+        if s.pstateLabel != nil || s.gpuUtilizationPct != nil {
+            var parts: [String] = []
+            if let ps = s.pstateLabel { parts.append(ps) }
+            if let g = s.gpuUtilizationPct { parts.append("GPU \(g)%") }
+            if let m = s.memoryUtilizationPct { parts.append("Memory \(m)%") }
+            print("Performance       \(parts.joined(separator: "  ·  "))")
+        }
+        if let total = s.vramTotalMB {
+            let used = s.vramUsedMB.map(String.init) ?? "?"
+            let pmaExtra: String
+            if let pu = s.pmaUsedMB, let pt = s.pmaTotalMB, s.vramUsedMB != pu {
+                pmaExtra = "  (PMA \(pu) / \(pt) MB)"
+            } else {
+                pmaExtra = ""
+            }
+            print("VRAM              \(used) / \(total) MB\(pmaExtra)")
+        }
+        if let tgp = s.tgpStatus {
+            var fields: [String] = []
+            if let v = tgp.enabled { fields.append("enable=\(v)") }
+            if let v = tgp.state { fields.append("state=\(v)") }
+            if let v = tgp.onAC { fields.append("ac=\(v)") }
+            if let v = tgp.applies { fields.append("applies=\(v)") }
+            if let v = tgp.lastStatus { fields.append("status=\(v)") }
+            if !fields.isEmpty { print("TGP sysctl        \(fields.joined(separator: " "))") }
+        }
+    }
+
+    let reader = NVRMTelemetryReader(reconnectCooldown: 0)
+    defer { reader.close() }
+    guard let first = reader.read(waitForFirstPollMs: 450) else {
+        fail("NVIDIA GPU telemetry unavailable (NullMoth NVRM/NVAccel driver not loaded or inaccessible).")
+    }
+    if args.dropFirst().first == "watch" {
+        let secs = max(0.2, Double(args.dropFirst(2).first ?? "") ?? 1.0)
+        let esc = "\u{1B}"
+        while true {
+            if let sample = reader.read() {
+                print("\(esc)[2J\(esc)[H", terminator: "")
+                printGPU(sample)
+                fflush(stdout)
+            }
+            Thread.sleep(forTimeInterval: secs)
+        }
+    } else {
+        printGPU(first)
+    }
     exit(0)
 }
 if cmd == "drivers" {
@@ -350,6 +419,11 @@ do {
         print("Power mode        \(s.performanceMode?.title ?? "unsupported")\(s.dytcVersion.map { "  (DYTC v\($0))" } ?? "")")
         if let b = BatteryInfo.read() {
             print("Battery           \(b.percent.map { "\($0)%" } ?? "?")  health \(b.healthPercent.map { "\($0)%" } ?? "?")  cycles \(b.cycleCount.map(String.init) ?? "?")")
+        }
+        if let gpu = NVRMTelemetryReader.readOnce(waitForFirstPollMs: 400), gpu.hasLiveRusdData || gpu.vramTotalMB != nil {
+            var extra: [String] = [gpu.compactSummary]
+            if let u = gpu.vramUsedMB, let t = gpu.vramTotalMB { extra.append("VRAM \(u)/\(t) MB") }
+            print("GPU               \(gpu.shortGPUName)  \(extra.joined(separator: " · "))")
         }
         let raw = [("GBMD", s.rawGBMD), ("HALS", s.rawHALS), ("DYTC", s.rawDYTC)]
             .map { "\($0.0)=\($0.1.map { "0x" + String($0, radix: 16) } ?? "-")" }

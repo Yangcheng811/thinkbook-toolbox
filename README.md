@@ -16,7 +16,8 @@
 > 👉 **[`Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh)**（最新正式版：独显直连 [`v1.2.5.1`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.2.5.1) ｜ 核显双卡 [`v1.0.5.1-igpu`](https://github.com/Yangcheng811/ThinkBook-16p-2025-G6-ADR-Hackintosh/releases/tag/v1.0.5.1-igpu)）
 
 > [!NOTE]
-> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.5.2`）**：
+> **ThinkBook 16p 2025 G6 ADR (`21U0`) 专属深度适配（`v3.1.6`）**：
+> - **`v3.1.6` 特性**：新增**纯用户态 RTX 5060 实时遥测**（零内核/kext 改动，基于 NVIDIA MIT `open-gpu-kernel-modules` `RM_USER_SHARED_DATA` 只读共享内存页与无锁序列号校验，兼容 RM610 / RM620 布局），在菜单栏面板、「ThinkBook 驱动 → 显卡」分区及 `tbctl gpu` / `tbctl status` 中实时展示 GPU 温度、实时功耗 / 功耗上限 (W)、核心与显存频率 (MHz)、P-State、利用率 (%) 及显存已用/总量 (MB)；无 NullMoth 环境自动静默降级。
 > - **`v3.1.5.2` 修复**：彻底修复 OpenCore 浅色开机主题（如橘雪莉）启动项文字呈白色看不清的根因——同步读写并清理 `4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:background-color` 与 `4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14:DefaultBackgroundColor`（`NVRAM → Add/Delete`），并在升级 EFI 保留自定义主题时自动修复旧版 `00000000` 残留；同步更新内置 `OpenCanopy Theme Studio.app`。
 > - **`v3.1.5.1` 修复**：彻底重构在线 EFI / 应用更新下载管线为原生 `URLSession`（自动兼容 macOS 系统代理），补齐连接超时（20s）、低速断流看门狗（< 1 KB/s 持续 25s 自动中断）与总超时（240s），在「ThinkBook 驱动」页与「软件更新」弹窗中新增实时百分比 / MB 下载进度条与随时可点的**「取消」**按钮，超时/断流时弹出清晰提示并支持一键切至「本地文件」安装。
 > - **`v3.1.5` 特性**：正式内置跨平台 Rust + Tauri v2 独立工具 **[OpenCanopy Theme Studio](https://github.com/Yangcheng811/OpenCanopy-Theme-Studio)**（打包于 `Contents/Helpers/OpenCanopy Theme Studio.app`，复用内置 GPL-3.0 橘雪莉主题避免重复占位），点击「选择主题…」直接唤起完整 16:10 无裁切预览、**✨ 图片一键制作壁纸主题**、3 步导入教程与 `config.plist` 备份还原工具，切回 Toolbox 自动同步当前主题状态。
@@ -257,6 +258,9 @@ tbctl ec [watch]
 # 查看全套驱动状态 / 导出 Markdown 诊断报告
 tbctl drivers
 tbctl drivers --report
+
+# 实时查看 RTX 5060 温度、功耗、频率、P-State 与显存（纯用户态）
+tbctl gpu [watch [seconds]]
 
 # 检查 GitHub OpenCore EFI 更新（支持指定 discrete / hybrid 分支）
 tbctl efi-check [discrete|hybrid]

@@ -14,6 +14,8 @@ final class ToolboxModel: ObservableObject {
     @Published private(set) var battery: BatteryInfo?
     /// CPU/GPU temperature and fans from the EC (nil with kext < 1.2.0).
     @Published private(set) var sensors: Sensors? { didSet { publishWidget() } }
+    /// Pure user-space RTX GPU telemetry via NullMoth NVRM RUSD (nil when NullMoth is absent).
+    @Published private(set) var gpuTelemetry: NVRMTelemetrySample?
     /// The last 10 minutes of readings, for the panel's charts (memory only).
     @Published private(set) var sensorHistory = SensorHistory()
 
@@ -38,6 +40,7 @@ final class ToolboxModel: ObservableObject {
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
 
     private var device: ThinkBook?
+    private let gpuTelemetryReader = NVRMTelemetryReader.shared
     private var timer: Timer?
     private var muteSync: MuteSync?
     private var hotkeyTimer: Timer?
@@ -607,6 +610,10 @@ final class ToolboxModel: ObservableObject {
         }
     }
 
+    func closeGPUTelemetry() {
+        gpuTelemetryReader.close()
+    }
+
     func refresh() {
         if device == nil { connect() }
         battery = BatteryInfo.read()
@@ -616,6 +623,11 @@ final class ToolboxModel: ObservableObject {
             updateState(d.readState())
             sensors = d.readSensors()
             if let s = sensors { sensorHistory.append(s) }
+        }
+        if let sample = gpuTelemetryReader.read() {
+            gpuTelemetry = sample.hasLiveRusdData || sample.vramTotalMB != nil ? sample : nil
+        } else {
+            gpuTelemetry = nil
         }
     }
 

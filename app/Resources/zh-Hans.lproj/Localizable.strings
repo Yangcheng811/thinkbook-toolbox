@@ -723,3 +723,16 @@
 "Update download timed out or stalled. Check your network/proxy and try again, or download the DMG manually from GitHub Releases." = "更新下载超时或断流。请检查网络或代理设置后重试，或前往 GitHub Releases 手动下载 DMG 安装。";
 "Update download failed (%@). Check your network/proxy and try again." = "更新下载失败（%@）。请检查网络或代理设置后重试。";
 "Invalid download URL" = "无效的下载地址";
+
+/* RTX GPU Live Telemetry (Pure User-Space NVRM RUSD) */
+"Show GPU details" = "展开显卡实时遥测";
+"Hide GPU details" = "收起显卡实时遥测";
+"Power" = "功耗";
+"Clocks" = "频率";
+"VRAM" = "显存";
+"GPU State" = "状态";
+"Core %ld MHz" = "核心 %ld MHz";
+"Mem %ld MHz" = "显存 %ld MHz";
+"Mem %ld%%" = "显存 %ld%%";
+"Live telemetry" = "实时遥测";
+"Clocks & VRAM" = "频率与显存";

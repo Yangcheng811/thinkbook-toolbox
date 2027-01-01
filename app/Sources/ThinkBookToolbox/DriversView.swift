@@ -66,6 +66,8 @@ final class DriversModel: ObservableObject {
     }
     @Published var nvdecFix = NullMothNVDECFixStatus(state: .notInstalled, configPath: NullMothConfig.defaultConfigURL.path)
     @Published var nvdecFixNote: String?
+    @Published var gpuTelemetry: NVRMTelemetrySample?
+    private let gpuTelemetryReader = NVRMTelemetryReader.shared
 
     // OpenCore Boot Theme state
     @Published var bootTheme = OpenCoreTheme.readStatus(efi: nil)
@@ -167,6 +169,20 @@ final class DriversModel: ObservableObject {
     func refresh() {
         g6 = G6ADRDriversStatus.read()
         nvdecFix = g6.nvdecFix
+        if let sample = gpuTelemetryReader.read() {
+            gpuTelemetry = sample.hasLiveRusdData || sample.vramTotalMB != nil ? sample : nil
+            if !sample.hasLiveRusdData {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    guard let self, let retry = self.gpuTelemetryReader.read() else { return }
+                    if retry.hasLiveRusdData || retry.vramTotalMB != nil {
+                        self.gpuTelemetry = retry
+                    }
+                }
+            }
+        } else {
+            gpuTelemetry = nil
+        }
         speakers = SpeakerStatus.read()
         mic = MicStatus.read()
         efis = EFIPartition.list()
@@ -735,12 +751,61 @@ struct DriversView: View {
     private var g6GraphicsSection: some View {
         Section {
             checks(model.g6.graphicsChecks)
+            if let gpu = model.gpuTelemetry {
+                g6GPUTelemetryRows(gpu)
+            }
             nvdecFixRow
         } header: {
             header("Graphics", "display", working: model.g6.graphicsWorking)
         } footer: {
             Text("Discrete-Direct mode drives RTX 5060 via NullMoth (main EFI branch). Hybrid Dual-GPU mode additionally loads RembrandtGfx for Radeon 610M (igpu-610m-rembrandtgfx branch).")
                 .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func g6GPUTelemetryRows(_ gpu: NVRMTelemetrySample) -> some View {
+        let primaryParts: [String] = {
+            var out: [String] = []
+            if let t = gpu.temperatureC { out.append(String(format: "%.1f°C", t)) }
+            if let w = gpu.powerDrawW, let lim = gpu.powerLimitW {
+                out.append(String(format: "%.1f W / %.0f W", w, lim))
+            } else if let w = gpu.powerDrawW {
+                out.append(String(format: "%.1f W", w))
+            }
+            if let ps = gpu.pstateLabel { out.append(ps) }
+            if let u = gpu.gpuUtilizationPct { out.append("\(u)%") }
+            return out
+        }()
+        if !primaryParts.isEmpty {
+            LabeledContent("Live telemetry") {
+                Text(verbatim: primaryParts.joined(separator: " · "))
+                    .font(.system(.callout, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+            }
+        }
+        let secondaryParts: [String] = {
+            var out: [String] = []
+            if let c = gpu.coreClockMHz { out.append(L("Core %ld MHz", c)) }
+            if let m = gpu.memoryClockMHz { out.append(L("Mem %ld MHz", m)) }
+            if let u = gpu.vramUsedMB, let t = gpu.vramTotalMB {
+                out.append("VRAM \(u) / \(t) MB")
+            } else if let t = gpu.vramTotalMB {
+                out.append("VRAM \(t) MB")
+            }
+            if let mt = gpu.memoryTemperatureC {
+                out.append(String(format: "VRAM %.0f°C", mt))
+            }
+            return out
+        }()
+        if !secondaryParts.isEmpty {
+            LabeledContent("Clocks & VRAM") {
+                Text(verbatim: secondaryParts.joined(separator: " · "))
+                    .font(.system(.callout, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+            }
         }
     }
 

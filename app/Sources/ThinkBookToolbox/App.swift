@@ -110,6 +110,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        ToolboxModel.shared.closeGPUTelemetry()
+    }
+
     func openDriversWindow() {
         if driversWindow == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: DriversView()))
@@ -211,6 +215,7 @@ struct ToolboxContent: View {
         default: return nil
         }
     }()
+    @State private var openGPUDetails: Bool = UserDefaults.standard.string(forKey: "panelChart") == "gpu"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -280,9 +285,11 @@ struct ToolboxContent: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 2)
             }
-            // Temperatures and fans together, below the modes.
-            if let s = model.sensors {
+            // Temperatures, fans, and live RTX GPU telemetry together, below the modes.
+            if model.sensors != nil || model.gpuTelemetry != nil {
                 PanelDivider()
+            }
+            if let s = model.sensors {
                 chartRow(.temperature) {
                     PanelRow(title: "Temperature", symbol: "thermometer.medium", color: .red, bold: false) {
                         Text(verbatim: s.gpuTempC > 0 ? "CPU \(s.cpuTempC)°C · GPU \(s.gpuTempC)°C" : "CPU \(s.cpuTempC)°C")
@@ -298,6 +305,9 @@ struct ToolboxContent: View {
                     }
                 }
             }
+            if let gpu = model.gpuTelemetry {
+                gpuTelemetryRow(gpu)
+            }
         }
     }
 
@@ -307,8 +317,14 @@ struct ToolboxContent: View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 let next: SensorChartKind? = openChart == kind ? nil : kind
-                if reduceMotion { openChart = next } else {
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) { openChart = next }
+                if reduceMotion {
+                    openChart = next
+                    if next != nil { openGPUDetails = false }
+                } else {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) {
+                        openChart = next
+                        if next != nil { openGPUDetails = false }
+                    }
                 }
             } label: {
                 row().contentShape(Rectangle())
@@ -320,6 +336,99 @@ struct ToolboxContent: View {
                 .padding(.top, 8)
                 .modifier(Unfold(progress: openChart == kind ? 1 : 0, height: SensorChart.height + 8))
         }
+    }
+
+    private func gpuTelemetryRow(_ gpu: NVRMTelemetrySample) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                let next = !openGPUDetails
+                if reduceMotion {
+                    openGPUDetails = next
+                    if next { openChart = nil }
+                } else {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) {
+                        openGPUDetails = next
+                        if next { openChart = nil }
+                    }
+                }
+            } label: {
+                PanelRow(title: LocalizedStringKey(gpu.shortGPUName), symbol: "cpu.fill", color: .green, bold: false) {
+                    Text(verbatim: gpu.compactSummary)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(openGPUDetails ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(Text(openGPUDetails ? "Hide GPU details" : "Show GPU details"))
+
+            VStack(alignment: .leading, spacing: 4) {
+                gpuDetailLine("Power", value: gpuPowerString(gpu))
+                gpuDetailLine("Clocks", value: gpuClocksString(gpu))
+                gpuDetailLine("VRAM", value: gpuVRAMString(gpu))
+                gpuDetailLine("GPU State", value: gpuStateString(gpu))
+            }
+            .padding(.top, 6)
+            .padding(.leading, 26)
+            .modifier(Unfold(progress: openGPUDetails ? 1 : 0, height: 82))
+        }
+    }
+
+    private func gpuDetailLine(_ label: LocalizedStringKey, value: String) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(verbatim: value)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private func gpuPowerString(_ gpu: NVRMTelemetrySample) -> String {
+        switch (gpu.powerDrawW, gpu.powerLimitW) {
+        case let (w?, lim?): return String(format: "%.1f W / %.0f W", w, lim)
+        case let (w?, nil):  return String(format: "%.1f W", w)
+        case let (nil, lim?): return String(format: "— / %.0f W", lim)
+        default: return "—"
+        }
+    }
+
+    private func gpuClocksString(_ gpu: NVRMTelemetrySample) -> String {
+        var parts: [String] = []
+        if let c = gpu.coreClockMHz { parts.append(L("Core %ld MHz", c)) }
+        if let m = gpu.memoryClockMHz { parts.append(L("Mem %ld MHz", m)) }
+        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
+    }
+
+    private func gpuVRAMString(_ gpu: NVRMTelemetrySample) -> String {
+        var parts: [String] = []
+        if let u = gpu.vramUsedMB, let t = gpu.vramTotalMB {
+            parts.append("\(u) / \(t) MB")
+        } else if let t = gpu.vramTotalMB {
+            parts.append("\(t) MB")
+        }
+        if let mt = gpu.memoryTemperatureC {
+            parts.append(String(format: "%.0f°C", mt))
+        }
+        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
+    }
+
+    private func gpuStateString(_ gpu: NVRMTelemetrySample) -> String {
+        var parts: [String] = []
+        if let ps = gpu.pstateLabel { parts.append(ps) }
+        if let g = gpu.gpuUtilizationPct { parts.append("GPU \(g)%") }
+        if let m = gpu.memoryUtilizationPct { parts.append(L("Mem %ld%%", m)) }
+        if let temp = gpu.temperatureC { parts.append(String(format: "%.1f°C", temp)) }
+        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
     }
 
     private func chevron(_ kind: SensorChartKind) -> some View {
