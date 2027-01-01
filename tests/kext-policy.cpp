@@ -114,6 +114,14 @@ int main() {
     checkBool(parseLenovoCapData00Entry(wqa9Fixture, sizeof(wqa9Fixture), &capId, &capSup, &capDef), "parseLenovoCapData00Entry succeeds");
     checkBool(capId == kTBFanAttrFan1RPM && capSup == 0x7 && capDef == 1, "WQA9 Fan1 fields match");
 
+    // WQA9 read-only fallback temperature attributes (0x05040000 CPUT, 0x05050000 GPUT)
+    const uint8_t wqa9CpuTemp[12] = { 0x00, 0x00, 0x04, 0x05, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    const uint8_t wqa9GpuTemp[12] = { 0x00, 0x00, 0x05, 0x05, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    checkBool(parseLenovoCapData00Entry(wqa9CpuTemp, sizeof(wqa9CpuTemp), &capId, &capSup, &capDef)
+              && capId == kTBFanAttrCPUTemp && (capSup & kTBFanCapSupportGet) != 0, "WQA9 CPUTemp RO fallback");
+    checkBool(parseLenovoCapData00Entry(wqa9GpuTemp, sizeof(wqa9GpuTemp), &capId, &capSup, &capDef)
+              && capId == kTBFanAttrGPUTemp && (capSup & kTBFanCapSupportGet) != 0, "WQA9 GPUTemp RO fallback");
+
     if (failures) { std::printf("%d allow-list check(s) failed\n", failures); return EXIT_FAILURE; }
     std::printf("kext allow-list & fan policy: all checks passed\n");
     return 0;

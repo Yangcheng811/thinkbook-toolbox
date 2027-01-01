@@ -109,6 +109,8 @@ private:
     bool fan1Writable = false;
     bool fan2Writable = false;
     bool fanFullSpeedWritable = false;
+    bool fanWMAECPUTempReadable = false;
+    bool fanWMAEGPUTempReadable = false;
     uint32_t fan1MinRPM = 0;
     uint32_t fan1MaxRPM = 0;
     uint32_t fan2MinRPM = 0;
@@ -126,6 +128,7 @@ private:
 
     static uint64_t monotonicNowNS();
     static void fanWatchdogFired(OSObject *owner, IOTimerEventSource *sender);
+    static IOReturn fanActionProbe(OSObject *owner, void *, void *, void *, void *);
     static IOReturn fanActionGetStatus(OSObject *owner, void *a0, void *, void *, void *);
     static IOReturn fanActionSetTargets(OSObject *owner, void *a0, void *, void *, void *);
     static IOReturn fanActionSetFullSpeed(OSObject *owner, void *a0, void *, void *, void *);

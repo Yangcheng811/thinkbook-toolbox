@@ -51,8 +51,8 @@ bool local_thinkbook_VPC::start(IOService *provider) {
         if (fanGate && fanTimer &&
             fanWorkLoop->addEventSource(fanGate) == kIOReturnSuccess &&
             fanWorkLoop->addEventSource(fanTimer) == kIOReturnSuccess) {
-            TBFanStatus initSt{};
-            fanGetStatus(&initSt);
+            // Probe GZFD capabilities read-only without touching EC0 (EC0 may register later during boot).
+            fanGate->runAction(&local_thinkbook_VPC::fanActionProbe);
         } else {
             if (fanTimer) { fanWorkLoop->removeEventSource(fanTimer); OSSafeReleaseNULL(fanTimer); }
             if (fanGate)  { fanWorkLoop->removeEventSource(fanGate);  OSSafeReleaseNULL(fanGate); }
@@ -326,6 +326,10 @@ IOReturn local_thinkbook_VPC::mapEC() {
     if (ecState == -1) return kIOReturnUnsupported;
 
     IOACPIPlatformDevice *dev = findEC();
+    if (!dev) {
+        // EC0 may not be registered in IOKit yet during early boot; keep ecState = 0 so later reads retry.
+        return kIOReturnNotReady;
+    }
     if (IOReturn r = mapECMemory(dev); r == kIOReturnSuccess) {
         setProperty("ECSource", "mmio");
         ecState = 1;
@@ -335,11 +339,9 @@ IOReturn local_thinkbook_VPC::mapEC() {
     // Fallback (ThinkBook 16p G6 ADR, AMD): its EC RAM is not at the G4 address, but the same
     // sensors are named fields of EC0. Only these exact names are used, never guessed ones: an
     // unknown name could be a method, and evaluating it would run firmware code.
-    if (dev) {
-        const char *names[4] = {kTBECFieldCPU, kTBECFieldGPU, kTBECFieldFan1, kTBECFieldFan2};
-        for (int i = 0; i < 4; i++) ecHasField[i] = dev->validateObject(names[i]) == kIOReturnSuccess;
-    }
-    if (dev && ecHasField[0]) {
+    const char *names[4] = {kTBECFieldCPU, kTBECFieldGPU, kTBECFieldFan1, kTBECFieldFan2};
+    for (int i = 0; i < 4; i++) ecHasField[i] = dev->validateObject(names[i]) == kIOReturnSuccess;
+    if (ecHasField[0]) {
         LOG("EC: using ACPI fields (%s%s%s%s)", ecHasField[0] ? "CPUT " : "", ecHasField[1] ? "GPUT " : "",
             ecHasField[2] ? "FANS " : "", ecHasField[3] ? "FA2S" : "");
         setProperty("ECSource", "acpi");
@@ -434,18 +436,35 @@ IOACPIPlatformDevice *local_thinkbook_VPC::findGameZoneWMI() {
 
 void local_thinkbook_VPC::readECSensorsForGuard(uint32_t *cpuTempC, uint32_t *gpuTempC,
                                                 uint32_t *fan1RPM, uint32_t *fan2RPM) {
-    if (cpuTempC) *cpuTempC = 0;
-    if (gpuTempC) *gpuTempC = 0;
-    if (fan1RPM)  *fan1RPM  = 0;
-    if (fan2RPM)  *fan2RPM  = 0;
+    uint32_t cpu = 0, gpu = 0, f1 = 0, f2 = 0;
     uint8_t buf[kTBECSize];
-    if (readEC(buf, kTBECSize) != kIOReturnSuccess) return;
-    uint32_t c = buf[0xB0];
-    uint32_t g = buf[0xB4];
-    if (cpuTempC && c >= 1 && c <= 120) *cpuTempC = c;
-    if (gpuTempC && g >= 1 && g <= 120) *gpuTempC = g;
-    if (fan1RPM) *fan1RPM = (uint32_t)buf[0x06] * 100U;
-    if (fan2RPM) *fan2RPM = (uint32_t)buf[0xFE] * 100U;
+    if (readEC(buf, kTBECSize) == kIOReturnSuccess) {
+        uint32_t c = buf[0xB0];
+        uint32_t g = buf[0xB4];
+        if (c >= 1 && c <= 120) cpu = c;
+        if (g >= 1 && g <= 120) gpu = g;
+        f1 = (uint32_t)buf[0x06] * 100U;
+        f2 = (uint32_t)buf[0xFE] * 100U;
+    }
+
+    // Secondary read-only fallback via GZFD.WMAE (0x05040000 CPUT / 0x05050000 GPUT) so the
+    // kernel overheat emergency guard remains protected even if EC0 is temporarily unavailable.
+    if (fanProbeState == 1) {
+        uint32_t v = 0;
+        if (cpu == 0 && fanWMAECPUTempReadable && wmaeGetLocked(kTBFanAttrCPUTemp, &v) == kIOReturnSuccess &&
+            v >= 1 && v <= 120) {
+            cpu = v;
+        }
+        if (gpu == 0 && fanWMAEGPUTempReadable && wmaeGetLocked(kTBFanAttrGPUTemp, &v) == kIOReturnSuccess &&
+            v >= 1 && v <= 120) {
+            gpu = v;
+        }
+    }
+
+    if (cpuTempC) *cpuTempC = cpu;
+    if (gpuTempC) *gpuTempC = gpu;
+    if (fan1RPM)  *fan1RPM  = f1;
+    if (fan2RPM)  *fan2RPM  = f2;
 }
 
 void local_thinkbook_VPC::publishFanPropertiesLocked() {
@@ -517,8 +536,10 @@ bool local_thinkbook_VPC::probeFanCapabilitiesLocked() {
     }
     zero->release();
 
-    // 3. Evaluate WQA9(0..N-1) read-only to verify GET|SET capability flags for Fan1, Fan2, FullSpeed.
+    // 3. Evaluate WQA9(0..N-1) read-only to verify GET|SET capability flags for Fan1, Fan2, FullSpeed,
+    // plus read-only GET capability for WMAE CPUT/GPUT fallback temperatures.
     bool capFan1RW = false, capFan2RW = false, capFullSpeedRW = false;
+    bool capCPUTempRO = false, capGPUTempRO = false;
     uint32_t maxInst = wdg.capData00Instances;
     if (maxInst > 128) maxInst = 128;
     for (uint32_t i = 0; i < maxInst; i++) {
@@ -532,9 +553,12 @@ bool local_thinkbook_VPC::probeFanCapabilitiesLocked() {
             if (d && parseLenovoCapData00Entry((const uint8_t *)d->getBytesNoCopy(), d->getLength(), &id, &sup, &defv)) {
                 bool rw = (sup & (kTBFanCapSupportGet | kTBFanCapSupportSet)) ==
                           (kTBFanCapSupportGet | kTBFanCapSupportSet);
+                bool ro = (sup & kTBFanCapSupportGet) != 0;
                 if (id == kTBFanAttrFan1RPM && rw)     capFan1RW = true;
                 if (id == kTBFanAttrFan2RPM && rw)     capFan2RW = true;
                 if (id == kTBFanAttrFullSpeed && rw)   capFullSpeedRW = true;
+                if (id == kTBFanAttrCPUTemp && ro)     capCPUTempRO = true;
+                if (id == kTBFanAttrGPUTemp && ro)     capGPUTempRO = true;
             }
             capObj->release();
         }
@@ -549,6 +573,8 @@ bool local_thinkbook_VPC::probeFanCapabilitiesLocked() {
     fan1Writable = wqabOk && ranges.hasFan1 && capFan1RW;
     fan2Writable = wqabOk && ranges.hasFan2 && capFan2RW;
     fanFullSpeedWritable = capFullSpeedRW;
+    fanWMAECPUTempReadable = capCPUTempRO;
+    fanWMAEGPUTempReadable = capGPUTempRO;
 
     if (!fan1Writable && !fan2Writable && !fanFullSpeedWritable) {
         LOG("fan WMI: firmware did not grant R/W fan attributes");
@@ -713,6 +739,13 @@ struct FanSetFullSpeedArgs {
     uint32_t flags;
     uint32_t applied;
 };
+
+IOReturn local_thinkbook_VPC::fanActionProbe(OSObject *owner, void *, void *, void *, void *) {
+    if (auto *self = OSDynamicCast(local_thinkbook_VPC, owner)) {
+        self->probeFanCapabilitiesLocked();
+    }
+    return kIOReturnSuccess;
+}
 
 IOReturn local_thinkbook_VPC::fanActionGetStatus(OSObject *owner, void *a0, void *, void *, void *) {
     auto *self = OSDynamicCast(local_thinkbook_VPC, owner);
