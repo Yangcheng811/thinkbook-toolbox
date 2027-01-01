@@ -15,6 +15,7 @@ public enum VPCError: Error, CustomStringConvertible {
     case unsupported(String)
     case ecReadFailed(kern_return_t)
     case fanControlFailed(String, kern_return_t)
+    case powerLimitFailed(String, kern_return_t)
 
     public var description: String {
         switch self {
@@ -34,6 +35,10 @@ public enum VPCError: Error, CustomStringConvertible {
             if kr == IOErr.unsupported { return L("%@ is not supported (requires ThinkBookVPC 1.6.0+ and compatible firmware).", op) }
             if kr == IOErr.notPermitted { return L("%@ refused: kernel overheat protection is active (fans returned to EC auto).", op) }
             return L("%@ failed (%@).", op, hex(kr))
+        case .powerLimitFailed(let op, let kr):
+            if kr == IOErr.unsupported { return L("%@ is not supported (requires ThinkBookVPC 1.7.0+ and compatible firmware).", op) }
+            if kr == IOErr.notReady { return L("%@ blocked: ALIB(0x0C) is intercepted by an older SSDT-ALIBFix. Update your EFI to SSDT-ALIBFix Rev 3+.", op) }
+            return L("%@ failed (%@).", op, hex(kr))
         }
     }
 }
@@ -42,6 +47,7 @@ public enum VPCError: Error, CustomStringConvertible {
 enum IOErr {
     static let badArgument  = kern_return_t(bitPattern: 0xE000_02C2)
     static let unsupported  = kern_return_t(bitPattern: 0xE000_02C7)
+    static let notReady     = kern_return_t(bitPattern: 0xE000_02D8)
     static let notPermitted = kern_return_t(bitPattern: 0xE000_02E2)
 }
 
@@ -149,5 +155,43 @@ public final class VPCConnection {
         var count: UInt32 = 0
         let kr = IOConnectCallScalarMethod(connect, 6, nil, 0, nil, &count)
         guard kr == KERN_SUCCESS else { throw VPCError.fanControlFailed("Release fan control", kr) }
+    }
+
+    // MARK: - Official BIOS ALIB(0x0C) DPTCi & WMAE CPU power/temp limits (ThinkBookVPC.kext 1.7.0+)
+
+    public func readPowerLimitStatus() throws -> PowerLimitStatus {
+        var buf = [UInt8](repeating: 0, count: PowerLimitStatus.binarySize)
+        var size = buf.count
+        let kr = buf.withUnsafeMutableBytes {
+            IOConnectCallStructMethod(connect, 7, nil, 0, $0.baseAddress, &size)
+        }
+        guard kr == KERN_SUCCESS else { throw VPCError.powerLimitFailed("CPU power-limit status", kr) }
+        guard let status = PowerLimitStatus(rawBytes: Array(buf.prefix(size))) else {
+            throw VPCError.powerLimitFailed("CPU power-limit decode", IOErr.badArgument)
+        }
+        return status
+    }
+
+    @discardableResult
+    public func setPowerLimits(_ limits: PowerLimitValues) throws -> PowerLimitValues {
+        let s = limits.sanitized()
+        var input: [UInt64] = [UInt64(s.tempC), UInt64(s.splW), UInt64(s.spptW), UInt64(s.fpptW)]
+        var output: [UInt64] = [0, 0, 0, 0]
+        var count: UInt32 = 4
+        let kr = IOConnectCallScalarMethod(connect, 8, &input, 4, &output, &count)
+        guard kr == KERN_SUCCESS else { throw VPCError.powerLimitFailed("Set CPU power limits", kr) }
+        return PowerLimitValues(
+            tempC: Int(output[0]),
+            splW: Int(output[1]),
+            spptW: Int(output[2]),
+            fpptW: Int(output[3])
+        )
+    }
+
+    public func resetPowerLimits(to target: PowerLimitResetTarget = .intelligentCooling) throws {
+        var input: [UInt64] = [UInt64(target.rawValue)]
+        var count: UInt32 = 0
+        let kr = IOConnectCallScalarMethod(connect, 9, &input, 1, nil, &count)
+        guard kr == KERN_SUCCESS else { throw VPCError.powerLimitFailed("Reset CPU power limits", kr) }
     }
 }

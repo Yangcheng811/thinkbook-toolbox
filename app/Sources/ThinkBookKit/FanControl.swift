@@ -184,30 +184,35 @@ public enum FanCurvePreset: String, CaseIterable, Identifiable, Codable, Sendabl
 
     public static var selectableBuiltIns: [FanCurvePreset] { [.quiet, .balanced, .aggressive] }
 
-    public func defaultFan1Curve(minRPM: Int = 1700, maxRPM: Int = 5100) -> FanCurve {
+    public func defaultFan1Curve(minRPM: Int = 1500, maxRPM: Int = 5500) -> FanCurve {
+        let span = max(0, maxRPM - minRPM)
         let raw: [FanCurvePoint]
         switch self {
         case .quiet:
+            // Tuned for Ryzen 9 8945HX high-Tctl single-core bursts (85-94°C stays calm & quiet,
+            // while 100°C retains full 5500 RPM emergency max-cooling safety net).
+            // On 1500..5500 RPM (21U0): 50°C->1500, 70°C->1900, 85°C->2300, 92°C->2800, 96°C->3600, 99°C->4600.
             raw = [
-                FanCurvePoint(tempC: 45, rpm: minRPM),
-                FanCurvePoint(tempC: 62, rpm: minRPM + (maxRPM - minRPM) * 18 / 100),
-                FanCurvePoint(tempC: 75, rpm: minRPM + (maxRPM - minRPM) * 42 / 100),
-                FanCurvePoint(tempC: 86, rpm: minRPM + (maxRPM - minRPM) * 72 / 100),
-                FanCurvePoint(tempC: 95, rpm: maxRPM),
+                FanCurvePoint(tempC: 50, rpm: minRPM),
+                FanCurvePoint(tempC: 70, rpm: minRPM + span * 10 / 100),
+                FanCurvePoint(tempC: 85, rpm: minRPM + span * 20 / 100),
+                FanCurvePoint(tempC: 92, rpm: minRPM + span * 325 / 1000),
+                FanCurvePoint(tempC: 96, rpm: minRPM + span * 525 / 1000),
+                FanCurvePoint(tempC: 99, rpm: minRPM + span * 775 / 1000),
             ]
         case .balanced, .custom:
             raw = [
-                FanCurvePoint(tempC: 45, rpm: minRPM + (maxRPM - minRPM) * 8 / 100),
-                FanCurvePoint(tempC: 62, rpm: minRPM + (maxRPM - minRPM) * 28 / 100),
-                FanCurvePoint(tempC: 75, rpm: minRPM + (maxRPM - minRPM) * 52 / 100),
-                FanCurvePoint(tempC: 85, rpm: minRPM + (maxRPM - minRPM) * 80 / 100),
-                FanCurvePoint(tempC: 92, rpm: maxRPM),
+                FanCurvePoint(tempC: 48, rpm: minRPM + span * 10 / 100),
+                FanCurvePoint(tempC: 65, rpm: minRPM + span * 28 / 100),
+                FanCurvePoint(tempC: 78, rpm: minRPM + span * 50 / 100),
+                FanCurvePoint(tempC: 88, rpm: minRPM + span * 78 / 100),
+                FanCurvePoint(tempC: 95, rpm: maxRPM),
             ]
         case .aggressive:
             raw = [
-                FanCurvePoint(tempC: 45, rpm: minRPM + (maxRPM - minRPM) * 22 / 100),
-                FanCurvePoint(tempC: 60, rpm: minRPM + (maxRPM - minRPM) * 48 / 100),
-                FanCurvePoint(tempC: 72, rpm: minRPM + (maxRPM - minRPM) * 76 / 100),
+                FanCurvePoint(tempC: 45, rpm: minRPM + span * 22 / 100),
+                FanCurvePoint(tempC: 60, rpm: minRPM + span * 48 / 100),
+                FanCurvePoint(tempC: 72, rpm: minRPM + span * 76 / 100),
                 FanCurvePoint(tempC: 82, rpm: maxRPM),
                 FanCurvePoint(tempC: 90, rpm: maxRPM),
             ]
@@ -215,30 +220,31 @@ public enum FanCurvePreset: String, CaseIterable, Identifiable, Codable, Sendabl
         return FanCurve(points: raw).normalized(minRPM: minRPM, maxRPM: maxRPM)
     }
 
-    public func defaultFan2Curve(minRPM: Int = 1700, maxRPM: Int = 5100) -> FanCurve {
+    public func defaultFan2Curve(minRPM: Int = 1500, maxRPM: Int = 5500) -> FanCurve {
+        let span = max(0, maxRPM - minRPM)
         let raw: [FanCurvePoint]
         switch self {
         case .quiet:
             raw = [
-                FanCurvePoint(tempC: 45, rpm: minRPM),
-                FanCurvePoint(tempC: 58, rpm: minRPM + (maxRPM - minRPM) * 18 / 100),
-                FanCurvePoint(tempC: 68, rpm: minRPM + (maxRPM - minRPM) * 42 / 100),
-                FanCurvePoint(tempC: 78, rpm: minRPM + (maxRPM - minRPM) * 74 / 100),
-                FanCurvePoint(tempC: 85, rpm: maxRPM),
+                FanCurvePoint(tempC: 48, rpm: minRPM),
+                FanCurvePoint(tempC: 62, rpm: minRPM + span * 10 / 100),
+                FanCurvePoint(tempC: 72, rpm: minRPM + span * 28 / 100),
+                FanCurvePoint(tempC: 80, rpm: minRPM + span * 50 / 100),
+                FanCurvePoint(tempC: 85, rpm: minRPM + span * 78 / 100),
             ]
         case .balanced, .custom:
             raw = [
-                FanCurvePoint(tempC: 45, rpm: minRPM + (maxRPM - minRPM) * 8 / 100),
-                FanCurvePoint(tempC: 58, rpm: minRPM + (maxRPM - minRPM) * 28 / 100),
-                FanCurvePoint(tempC: 68, rpm: minRPM + (maxRPM - minRPM) * 54 / 100),
-                FanCurvePoint(tempC: 78, rpm: minRPM + (maxRPM - minRPM) * 82 / 100),
+                FanCurvePoint(tempC: 45, rpm: minRPM + span * 10 / 100),
+                FanCurvePoint(tempC: 58, rpm: minRPM + span * 28 / 100),
+                FanCurvePoint(tempC: 68, rpm: minRPM + span * 54 / 100),
+                FanCurvePoint(tempC: 78, rpm: minRPM + span * 82 / 100),
                 FanCurvePoint(tempC: 84, rpm: maxRPM),
             ]
         case .aggressive:
             raw = [
-                FanCurvePoint(tempC: 45, rpm: minRPM + (maxRPM - minRPM) * 22 / 100),
-                FanCurvePoint(tempC: 56, rpm: minRPM + (maxRPM - minRPM) * 50 / 100),
-                FanCurvePoint(tempC: 68, rpm: minRPM + (maxRPM - minRPM) * 78 / 100),
+                FanCurvePoint(tempC: 45, rpm: minRPM + span * 22 / 100),
+                FanCurvePoint(tempC: 56, rpm: minRPM + span * 50 / 100),
+                FanCurvePoint(tempC: 68, rpm: minRPM + span * 78 / 100),
                 FanCurvePoint(tempC: 76, rpm: maxRPM),
                 FanCurvePoint(tempC: 82, rpm: maxRPM),
             ]

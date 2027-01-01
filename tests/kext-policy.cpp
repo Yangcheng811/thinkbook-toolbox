@@ -29,10 +29,10 @@ int main() {
     allow(kTBMethodSALS, {8, 9, 0xA, 0xB, 0xE, 0xF});
     deny(kTBMethodSALS, {0, 7, 0xC, 0xD, 0x10, 0x12, 0x13, 0x108});
 
-    // DYTC: query, get, reset, MMC set to balanced/performance/low power, CQL toggle.
-    allow(kTBMethodDYTC, {0x0, 0x2, 0x1FF, 0x2B001, 0x3B001, 0xFB001, 0x12B001, 0x13B001, 0x1FB001, 0xF1001, 0x1F1001});
+    // DYTC: query, get, reset, MMC set to balanced/performance/low power, CQL toggle, Custom Mode (0x5).
+    allow(kTBMethodDYTC, {0x0, 0x2, 0x1FF, 0x2B001, 0x3B001, 0xFB001, 0x12B001, 0x13B001, 0x1FB001, 0xF1001, 0x1F1001, 0xF5001, 0x1F5001});
     deny(kTBMethodDYTC, {0x100, 0x102, 0x3, 0x4B001, 0x1B001, 0x2B101, 0x22B001, 0x1000000 | 0x2B001,
-                         0x2C001, 0x21001, 0x2A001, 0xFFFFFFFF});
+                         0x2C001, 0x21001, 0x25001, 0x2A001, 0xFFFFFFFF});
 
     // Keyboard backlight: query type, get level, set level 0..3.
     allow(kTBMethodKBLC, {0x1, 0x2, 0x3, 0x10003, 0x20003, 0x30003});
@@ -126,7 +126,50 @@ int main() {
     checkBool(parseLenovoCapData00Entry(wqa9GpuTemp, sizeof(wqa9GpuTemp), &capId, &capSup, &capDef)
               && capId == kTBFanAttrGPUTemp && (capSup & kTBFanCapSupportGet) != 0, "WQA9 GPUTemp RO fallback");
 
+    // v1.7.0 CPU Power & Temperature Limit policy: DPTCi whitelist, clamping, SPL <= sPPT <= fPPT, WQA5, ALIBFIX Rev2/Rev3.
+    uint8_t dptci[7] = {0};
+    checkBool(buildDPTCiBuffer(kTBDPTCiParamTempLimitC, 75, dptci) && dptci[0] == 7 && dptci[2] == 3 && dptci[3] == 75, "DPTCi Tctl 75C");
+    checkBool(!buildDPTCiBuffer(kTBDPTCiParamTempLimitC, 69, dptci), "DPTCi Tctl < 70C refused");
+    checkBool(!buildDPTCiBuffer(kTBDPTCiParamTempLimitC, 101, dptci), "DPTCi Tctl > 100C refused");
+    checkBool(buildDPTCiBuffer(kTBDPTCiParamSPLmW, 35000, dptci) && dptci[2] == 5, "DPTCi SPL 35W");
+    checkBool(!buildDPTCiBuffer(kTBDPTCiParamSPLmW, 24000, dptci), "DPTCi SPL < 25W refused");
+    checkBool(!buildDPTCiBuffer(kTBDPTCiParamSPLmW, 126000, dptci), "DPTCi SPL > 125W refused");
+    checkBool(buildDPTCiBuffer(kTBDPTCiParamSPPTmW, 45000, dptci) && dptci[2] == 7, "DPTCi sPPT 45W");
+    checkBool(buildDPTCiBuffer(kTBDPTCiParamFPPTmW, 55000, dptci) && dptci[2] == 6, "DPTCi fPPT 55W");
+    checkBool(!buildDPTCiBuffer(0x01, 100, dptci), "DPTCi non-whitelisted param 0x01 refused");
+    checkBool(!buildDPTCiBuffer(0x30, 0, dptci), "DPTCi non-whitelisted param 0x30 refused");
+
+    TBPowerLimits s1 = sanitizePowerLimits({60, 10, 20, 25}, 100, 115, 130, 150);
+    checkBool(s1.tempC == 70 && s1.splW == 25 && s1.spptW == 30 && s1.fpptW == 35, "power limits lower clamp");
+    TBPowerLimits s2 = sanitizePowerLimits({110, 140, 180, 200}, 100, 115, 130, 150);
+    checkBool(s2.tempC == 100 && s2.splW == 115 && s2.spptW == 130 && s2.fpptW == 150, "power limits upper SKU clamp");
+    TBPowerLimits s3 = sanitizePowerLimits({85, 80, 50, 40}, 100, 115, 130, 150);
+    checkBool(s3.splW == 80 && s3.spptW == 80 && s3.fpptW == 80, "monotonic SPL <= sPPT <= fPPT enforced");
+
+    // WQA5 24-byte capdata01 fixture (CPU Temp Limit: 0x0104FF00, sup=7, def=100, step=1, min=85, max=100)
+    const uint8_t wqa5Fixture[24] = {
+        0x00, 0xFF, 0x04, 0x01,  0x07, 0x00, 0x00, 0x00,  0x64, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00,  0x55, 0x00, 0x00, 0x00,  0x64, 0x00, 0x00, 0x00,
+    };
+    uint32_t c1Id = 0, c1Sup = 0, c1Def = 0, c1Step = 0, c1Min = 0, c1Max = 0;
+    checkBool(parseLenovoCapData01Entry(wqa5Fixture, sizeof(wqa5Fixture), &c1Id, &c1Sup, &c1Def, &c1Step, &c1Min, &c1Max)
+              && c1Id == kTBPwrCap01CPUTempLimit && c1Sup == 7 && c1Min == 85 && c1Max == 100, "WQA5 CapData01 parse");
+
+    // Exact NULMTH ALIBFIX Rev 2 fixture (112 bytes -> blocks 0x0C) vs Rev 3 (OEMRevision=3 -> allows 0x0C)
+    uint8_t ssdtRev2[64] = {
+        'S','S','D','T', 64,0,0,0, 2,0, 'N','U','L','M','T','H', 'A','L','I','B','F','I','X',' ',
+        2,0,0,0, 'I','N','T','L', 0,0,0,0,
+        'A','L','I','B','X','L','I','B','D','a','r','w','i','n', 0xA4, 0x00
+    };
+    checkBool(analyzeALIBWrapperSSDT(ssdtRev2, sizeof(ssdtRev2)) == kTBALIBWrapperBlocks0x0C, "ALIBFIX Rev 2 detected as blocked");
+    uint8_t ssdtRev3[64] = {
+        'S','S','D','T', 64,0,0,0, 2,0, 'N','U','L','M','T','H', 'A','L','I','B','F','I','X',' ',
+        3,0,0,0, 'I','N','T','L', 0,0,0,0,
+        'A','L','I','B','X','L','I','B','D','a','r','w','i','n', 0x0A, 0x0C
+    };
+    checkBool(analyzeALIBWrapperSSDT(ssdtRev3, sizeof(ssdtRev3)) == kTBALIBWrapperAllows0x0C, "ALIBFIX Rev 3 detected as ready");
+
     if (failures) { std::printf("%d allow-list check(s) failed\n", failures); return EXIT_FAILURE; }
-    std::printf("kext allow-list & fan policy: all checks passed\n");
+    std::printf("kext allow-list, fan & CPU power-limit policy: all checks passed\n");
     return 0;
 }

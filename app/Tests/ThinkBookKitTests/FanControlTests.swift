@@ -119,10 +119,10 @@ final class FanControlTests: XCTestCase {
         var eval = FanCurveEvaluator(hysteresisC: 3.5)
         let range = 1500...5500
 
-        // 99°C is below Ryzen 9 8945HX 100°C threshold -> stays on custom curve (reaches maxRPM)
+        // 99°C is below Ryzen 9 8945HX 100°C threshold -> stays on custom curve (4600 RPM on 8945HX Quiet)
         if case .targets(let r1, _) = eval.evaluate(cpuTempC: 99, gpuTempC: 60, fan1Curve: curve, fan2Curve: curve, fan1Range: range, fan2Range: range) {
             XCTAssertFalse(eval.emergencyLatched)
-            XCTAssertEqual(r1, 5500)
+            XCTAssertEqual(r1, 4600)
         } else {
             XCTFail("Expected 99°C to stay on custom curve without triggering emergency")
         }

@@ -23,11 +23,20 @@ final class ToolboxModel: ObservableObject {
     @Published private(set) var fanError: String?
     @Published private(set) var fanEvaluator = FanCurveEvaluator()
     @Published private(set) var fanComputedTargets: (fan1: Int, fan2: Int) = (0, 0)
+    /// Official BIOS ALIB(0x0C) DPTCi & WMAE CPU temperature/power limit state (ThinkBookVPC.kext v1.7.0+).
+    @Published private(set) var powerLimitStatus: PowerLimitStatus?
+    @Published private(set) var powerLimitNeedsKextUpdate = false
+    @Published var powerLimitConfig: PowerLimitConfig
+    @Published private(set) var powerLimitError: String?
     /// The last 10 minutes of readings, for the panel's charts (memory only).
     @Published private(set) var sensorHistory = SensorHistory()
 
     var fanControlAvailable: Bool {
         fanStatus?.supported == true && fanStatus?.anyWritable == true
+    }
+
+    var powerLimitAvailable: Bool {
+        powerLimitStatus?.supported == true
     }
 
     private var isDemoFanMode = false
@@ -43,20 +52,48 @@ final class ToolboxModel: ObservableObject {
                 | FanControlStatus.flagFullSpeedWritable
                 | FanControlStatus.flagLeaseActive
                 | FanControlStatus.flagLeaseBoundToClient,
-            fan1MinRPM: 1700, fan1MaxRPM: 5100,
-            fan2MinRPM: 1700, fan2MaxRPM: 5100,
-            fan1ActualRPM: 2700, fan2ActualRPM: 2800,
-            fan1TargetRPM: 2700, fan2TargetRPM: 2800,
+            fan1MinRPM: 1500, fan1MaxRPM: 5500,
+            fan2MinRPM: 1500, fan2MaxRPM: 5500,
+            fan1ActualRPM: 2300, fan2ActualRPM: 2100,
+            fan1TargetRPM: 2300, fan2TargetRPM: 2100,
             fullSpeed: false,
             leaseTTLSeconds: 10, leaseRemainingMS: 8600,
             lastReleaseReason: .none,
-            cpuTempC: 63, gpuTempC: 61
+            cpuTempC: 85, gpuTempC: 58
         )
         fanConfig.mode = .customCurve
-        fanConfig.preset = .balanced
-        fanComputedTargets = (2700, 2800)
+        fanConfig.preset = .quiet
+        fanConfig.fan1Curve = FanCurvePreset.quiet.defaultFan1Curve(minRPM: 1500, maxRPM: 5500)
+        fanConfig.fan2Curve = FanCurvePreset.quiet.defaultFan2Curve(minRPM: 1500, maxRPM: 5500)
+        fanComputedTargets = (2300, 2100)
+        fillDemoPowerLimitStatus()
         if sensors == nil {
-            sensors = Sensors(cpuTempC: 63, gpuTempC: 61, fan1RPM: 2700, fan2RPM: 2800)
+            sensors = Sensors(cpuTempC: 85, gpuTempC: 58, fan1RPM: 2300, fan2RPM: 2100)
+        }
+    }
+
+    /// Debug snapshot helper for `--snapshot-power`.
+    func fillDemoPowerLimitStatus() {
+        isDemoFanMode = true
+        powerLimitNeedsKextUpdate = false
+        powerLimitStatus = PowerLimitStatus(
+            flags: PowerLimitStatus.flagSupported
+                | PowerLimitStatus.flagALIBReady
+                | PowerLimitStatus.flagWMAESupported
+                | PowerLimitStatus.flagCustomActive
+                | PowerLimitStatus.flagDYTCCustomMode,
+            tempMinC: 70, tempMaxC: 100, wmaeTempMinC: 85,
+            splMinW: 25, splMaxW: 115, wmaeSPLMinW: 50,
+            spptMinW: 30, spptMaxW: 130,
+            fpptMinW: 35, fpptMaxW: 150,
+            appliedTempC: 75, appliedSPLW: 35, appliedSPPTW: 45, appliedFPPTW: 55
+        )
+        powerLimitConfig = PowerLimitConfig(
+            preset: .ultraQuiet,
+            values: PowerLimitPreset.ultraQuiet.values!
+        )
+        if sensors == nil {
+            sensors = Sensors(cpuTempC: 73, gpuTempC: 54, fan1RPM: 1900, fan2RPM: 1800)
         }
     }
 
@@ -105,9 +142,16 @@ final class ToolboxModel: ObservableObject {
         reapplyPerformanceAtLaunch = UserDefaults.standard.bool(forKey: "reapplyPerformance")
         syncMuteKeys = UserDefaults.standard.object(forKey: "syncMuteKeys") as? Bool ?? true
         autoPowerMode = UserDefaults.standard.bool(forKey: "autoPowerMode")
-        let loadedFanConfig = FanControlConfig.load()
+        var loadedFanConfig = FanControlConfig.load()
+        // Smoothly migrate unmodified pre-v3.3.0 5-point Quiet preset to the 8945HX-tuned 6-point Quiet curve.
+        if loadedFanConfig.preset == .quiet && loadedFanConfig.fan1Curve.points.count == 5 {
+            loadedFanConfig.fan1Curve = FanCurvePreset.quiet.defaultFan1Curve(minRPM: 1500, maxRPM: 5500)
+            loadedFanConfig.fan2Curve = FanCurvePreset.quiet.defaultFan2Curve(minRPM: 1500, maxRPM: 5500)
+            loadedFanConfig.save()
+        }
         fanConfig = loadedFanConfig
         fanEvaluator = FanCurveEvaluator(hysteresisC: loadedFanConfig.hysteresisC)
+        powerLimitConfig = PowerLimitConfig.load()
         connect()
         lastOnAC = PowerSource.onAC
         if autoPowerMode, let ac = lastOnAC {
@@ -119,9 +163,7 @@ final class ToolboxModel: ObservableObject {
         }
         refresh()
         startFanSleepObservers()
-        if fanConfig.mode != .auto && fanControlAvailable {
-            engageFanMode()
-        }
+        applySavedThermalControlsAtLaunch()
         powerWatcher = PowerSourceWatcher { [weak self] in self?.powerSourceChanged() }
         listenForCommands()
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
@@ -687,6 +729,35 @@ final class ToolboxModel: ObservableObject {
         refreshFanStatus()
     }
 
+    /// Immediately engages saved fan curve and CPU power/temp limits on login launch (with a 1.5s
+    /// warm-up retry if EC sensors are still settling right after boot) to tame boot-time fan spikes.
+    private func applySavedThermalControlsAtLaunch() {
+        let needFan = fanConfig.mode != .auto
+        let needPower = powerLimitConfig.isCustomEnabled
+        guard needFan || needPower else { return }
+
+        if needFan && fanControlAvailable {
+            engageFanMode()
+        }
+        if needPower && powerLimitStatus?.canApplyLimits == true {
+            applyCustomPowerLimits(powerLimitConfig.values, preset: powerLimitConfig.preset)
+        }
+        // Second pass after 1.5s in case EC/GZFD just came online at login.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, !self.fanSuspendedForSleep, !self.isDemoFanMode else { return }
+            self.refreshFanStatus()
+            self.refreshPowerLimitStatus()
+            if self.fanConfig.mode != .auto && self.fanControlAvailable && self.fanLeaseTimer == nil {
+                self.engageFanMode()
+            }
+            if self.powerLimitConfig.isCustomEnabled &&
+               self.powerLimitStatus?.canApplyLimits == true &&
+               self.powerLimitStatus?.customActive != true {
+                self.applyCustomPowerLimits(self.powerLimitConfig.values, preset: self.powerLimitConfig.preset)
+            }
+        }
+    }
+
     private func handleSystemDidWake() {
         fanSuspendedForSleep = false
         fanEvaluator.reset()
@@ -695,6 +766,9 @@ final class ToolboxModel: ObservableObject {
             self.refresh()
             if self.fanConfig.mode != .auto && self.fanControlAvailable {
                 self.engageFanMode()
+            }
+            if self.powerLimitConfig.isCustomEnabled && self.powerLimitStatus?.canApplyLimits == true {
+                self.applyCustomPowerLimits(self.powerLimitConfig.values, preset: self.powerLimitConfig.preset)
             }
         }
     }
@@ -875,6 +949,86 @@ final class ToolboxModel: ObservableObject {
         refreshFanStatus()
     }
 
+    // MARK: CPU Temperature & Power Limits (ThinkBookVPC.kext v1.7.0+ & ALIB 0x0C)
+
+    func refreshPowerLimitStatus() {
+        if isDemoFanMode { return }
+        guard let d = device else {
+            powerLimitStatus = nil
+            powerLimitNeedsKextUpdate = false
+            return
+        }
+        do {
+            let st = try d.vpc.readPowerLimitStatus()
+            powerLimitStatus = st
+            powerLimitNeedsKextUpdate = false
+        } catch VPCError.powerLimitFailed(_, let kr) where kr == kern_return_t(bitPattern: 0xE000_02C7) {
+            powerLimitStatus = nil
+            powerLimitNeedsKextUpdate = true
+        } catch {
+            powerLimitStatus = nil
+            powerLimitNeedsKextUpdate = false
+        }
+    }
+
+    func applyPowerLimitPreset(_ preset: PowerLimitPreset) {
+        if preset == .stock {
+            resetPowerLimitsToStock()
+            return
+        }
+        guard let rawValues = preset.values else { return }
+        let clamped = rawValues.sanitized(against: powerLimitStatus)
+        applyCustomPowerLimits(clamped, preset: preset)
+    }
+
+    func applyCustomPowerLimits(_ values: PowerLimitValues, preset: PowerLimitPreset = .custom) {
+        let sanitized = values.sanitized(against: powerLimitStatus)
+        powerLimitConfig.preset = preset
+        powerLimitConfig.values = sanitized
+        powerLimitConfig.save()
+        powerLimitError = nil
+
+        if isDemoFanMode {
+            powerLimitStatus?.appliedTempC = sanitized.tempC
+            powerLimitStatus?.appliedSPLW = sanitized.splW
+            powerLimitStatus?.appliedSPPTW = sanitized.spptW
+            powerLimitStatus?.appliedFPPTW = sanitized.fpptW
+            powerLimitStatus?.flags |= PowerLimitStatus.flagCustomActive
+            return
+        }
+        guard let d = device else { powerLimitError = driverError; return }
+        do {
+            let applied = try d.vpc.setPowerLimits(sanitized)
+            powerLimitConfig.values = applied
+            powerLimitConfig.save()
+            powerLimitError = nil
+        } catch {
+            powerLimitError = "\(error)"
+        }
+        refreshPowerLimitStatus()
+        if let d = device { updateState(d.readState()) }
+    }
+
+    func resetPowerLimitsToStock() {
+        powerLimitConfig.preset = .stock
+        powerLimitConfig.save()
+        powerLimitError = nil
+        if isDemoFanMode {
+            powerLimitStatus?.flags &= ~PowerLimitStatus.flagCustomActive
+            return
+        }
+        guard let d = device else { return }
+        let target = PowerLimitResetTarget(mode: state.performanceMode ?? .intelligentCooling)
+        do {
+            try d.vpc.resetPowerLimits(to: target)
+            powerLimitError = nil
+        } catch {
+            powerLimitError = "\(error)"
+        }
+        refreshPowerLimitStatus()
+        updateState(d.readState())
+    }
+
     func refresh() {
         if device == nil { connect() }
         battery = BatteryInfo.read()
@@ -885,6 +1039,7 @@ final class ToolboxModel: ObservableObject {
             sensors = d.readSensors()
             if let s = sensors { sensorHistory.append(s) }
             refreshFanStatus()
+            refreshPowerLimitStatus()
         }
         if let sample = gpuTelemetryReader.read() {
             gpuTelemetry = sample.hasLiveRusdData || sample.vramTotalMB != nil ? sample : nil
@@ -953,7 +1108,12 @@ final class ToolboxModel: ObservableObject {
     }
 
     private func applyMode(_ mode: PerformanceMode) {
+        if powerLimitConfig.isCustomEnabled {
+            powerLimitConfig.preset = .stock
+            powerLimitConfig.save()
+        }
         run { try $0.setPerformanceMode(mode) }
+        refreshPowerLimitStatus()
     }
 
     /// Mute keys (F1/F4) and their lights follow macOS's speaker and microphone mute.

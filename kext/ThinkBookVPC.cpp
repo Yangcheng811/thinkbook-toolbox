@@ -85,8 +85,10 @@ bool local_thinkbook_VPC::willTerminate(IOService *provider, IOOptionBits option
 
 IOReturn local_thinkbook_VPC::setPowerState(unsigned long powerStateOrdinal, IOService *whatDevice) {
     if (powerStateOrdinal == 0) {
-        // Entering sleep or powering down: synchronously return fan control to EC.
+        // Entering sleep or powering down: synchronously return fan control to EC
+        // and clear cached custom power-limit flag (re-applied by user space after wake).
         fanRelease(kTBFanReleaseSleep);
+        if (fanGate) fanGate->runAction(&local_thinkbook_VPC::pwrActionClearCustomFlag);
     }
     return kIOPMAckImplied;
 }
@@ -289,6 +291,14 @@ IOReturn local_thinkbook_VPC::evaluate(uint32_t method, uint32_t arg, uint32_t *
     }
     *result = out;
     if (takesArg && method != kTBMethodDYTC && method != kTBMethodKBLC && method != kTBMethodWMSK) publishState();
+    // Switching to a stock DYTC mode (reset or MMC) hands power/temp limits back to BIOS FNQX.
+    if (method == kTBMethodDYTC && fanGate) {
+        uint32_t cmd = arg & 0x1FFU;
+        uint32_t fn = (arg >> 12) & 0xFU;
+        if (arg == kTBDYTCResetCooling || (cmd == 1 && fn == 0xBU)) {
+            fanGate->runAction(&local_thinkbook_VPC::pwrActionClearCustomFlag);
+        }
+    }
     return kIOReturnSuccess;
 }
 
@@ -627,8 +637,10 @@ IOReturn local_thinkbook_VPC::wmaeGetLocked(uint32_t attrId, uint32_t *outVal) {
 
 IOReturn local_thinkbook_VPC::wmaeSetLocked(uint32_t attrId, uint32_t value) {
     if (!gzfd || !fanWMAEName[0]) return kIOReturnUnsupported;
-    // Strict whitelist: only Fan 1 RPM, Fan 2 RPM, and FullSpeed may ever be written.
-    if (attrId != kTBFanAttrFan1RPM && attrId != kTBFanAttrFan2RPM && attrId != kTBFanAttrFullSpeed) {
+    // Strict whitelist: only Fan 1/2 RPM, FullSpeed, and CPU power/temp limit attributes may be written.
+    if (attrId != kTBFanAttrFan1RPM && attrId != kTBFanAttrFan2RPM && attrId != kTBFanAttrFullSpeed &&
+        attrId != kTBPwrAttrCPUSPPT && attrId != kTBPwrAttrCPUSPL &&
+        attrId != kTBPwrAttrCPUFPPT && attrId != kTBPwrAttrCPUTempLimit) {
         return kIOReturnBadArgument;
     }
     uint8_t buf[8] = {
@@ -762,8 +774,333 @@ struct FanSetFullSpeedArgs {
 IOReturn local_thinkbook_VPC::fanActionProbe(OSObject *owner, void *, void *, void *, void *) {
     if (auto *self = OSDynamicCast(local_thinkbook_VPC, owner)) {
         self->probeFanCapabilitiesLocked();
+        self->probePowerLimitCapabilitiesLocked();
     }
     return kIOReturnSuccess;
+}
+
+// ---------------------------------------------------------------------------
+// Official BIOS ALIB(0x0C) DPTCi + DYTC Custom Mode + WQA5/WMAE CPU limits (v1.7.0+)
+// Zero bare-metal SMN/PCI poking; all SMU writes pass through BIOS's \_SB.ALIB(0x0C).
+// ---------------------------------------------------------------------------
+void local_thinkbook_VPC::publishPowerLimitPropertiesLocked() {
+    setProperty("PowerLimitSupported", pwrProbeState == 1 && (pwrALIBPresent || pwrWMAETempWritable || pwrWMAESPLWritable));
+    setProperty("ALIB0x0CReady", pwrALIBReady);
+    setProperty("ALIBBlockedBySSDT", pwrALIBBlocked);
+    setProperty("PowerLimitCustomActive", pwrCustomActive);
+    setProperty("PowerLimitTempC", pwrApplied.tempC, 32);
+    setProperty("PowerLimitSPLW", pwrApplied.splW, 32);
+    setProperty("PowerLimitSPPTW", pwrApplied.spptW, 32);
+    setProperty("PowerLimitFPPTW", pwrApplied.fpptW, 32);
+}
+
+void local_thinkbook_VPC::probePowerLimitCapabilitiesLocked() {
+    if (pwrProbeState == 1 || pwrProbeState == -1) return;
+
+    // 1. Check whether \_SB.ALIB exists in ACPI and inspect loaded SSDT tables read-only
+    //    to detect whether a Darwin ALIB wrapper (e.g. NULMTH ALIBFIX Rev 2 vs Rev 3) blocks 0x0C.
+    pwrALIBPresent = vpc && (vpc->validateObject("\\_SB.ALIB") == kIOReturnSuccess);
+    pwrALIBBlocked = false;
+    pwrALIBReady = pwrALIBPresent;
+
+    if (pwrALIBPresent) {
+        if (OSDictionary *match = IOService::serviceMatching("AppleACPIPlatformExpert")) {
+            if (OSIterator *it = IOService::getMatchingServices(match)) {
+                while (OSObject *o = it->getNextObject()) {
+                    IOService *ape = OSDynamicCast(IOService, o);
+                    if (!ape) continue;
+                    OSObject *tablesObj = ape->copyProperty("ACPI Tables");
+                    OSDictionary *tables = OSDynamicCast(OSDictionary, tablesObj);
+                    if (tables) {
+                        if (OSCollectionIterator *cit = OSCollectionIterator::withCollection(tables)) {
+                            while (OSSymbol *key = OSDynamicCast(OSSymbol, cit->getNextObject())) {
+                                OSData *aml = OSDynamicCast(OSData, tables->getObject(key));
+                                if (!aml) continue;
+                                TBALIBWrapperState st = analyzeALIBWrapperSSDT(
+                                    (const uint8_t *)aml->getBytesNoCopy(), aml->getLength());
+                                if (st == kTBALIBWrapperBlocks0x0C) {
+                                    pwrALIBBlocked = true;
+                                    pwrALIBReady = false;
+                                } else if (st == kTBALIBWrapperAllows0x0C) {
+                                    pwrALIBBlocked = false;
+                                    pwrALIBReady = true;
+                                    break;
+                                }
+                            }
+                            cit->release();
+                        }
+                    }
+                    OSSafeReleaseNULL(tablesObj);
+                    break;
+                }
+                it->release();
+            }
+            match->release();
+        }
+    }
+
+    // 2. Read-only probe of GZFD WQA5 (LENOVO_CAPABILITY_DATA_01) to learn this SKU's
+    //    exact upper power/temp limits and official WMAE bounds.
+    probeFanCapabilitiesLocked();
+    if (IOACPIPlatformDevice *dev = findGameZoneWMI()) {
+        OSObject *wdgObj = nullptr;
+        TBFanWDGInfo wdg{};
+        if (dev->evaluateObject("_WDG", &wdgObj) == kIOReturnSuccess && wdgObj) {
+            if (OSData *wdgData = OSDynamicCast(OSData, wdgObj)) {
+                parseLenovoWDG((const uint8_t *)wdgData->getBytesNoCopy(), wdgData->getLength(), &wdg);
+            }
+            wdgObj->release();
+        }
+        if (wdg.hasCapData01 && wdg.hasOtherMethod) {
+            char wqa5Name[5] = {'W', 'Q', wdg.capData01OID[0], wdg.capData01OID[1], '\0'};
+            if (dev->validateObject(wqa5Name) == kIOReturnSuccess) {
+                uint32_t maxInst = wdg.capData01Instances;
+                if (maxInst > 128) maxInst = 128;
+                for (uint32_t i = 0; i < maxInst; i++) {
+                    OSNumber *idx = OSNumber::withNumber((uint64_t)i, 32);
+                    if (!idx) break;
+                    OSObject *p[1] = {idx};
+                    OSObject *capObj = nullptr;
+                    if (dev->evaluateObject(wqa5Name, &capObj, p, 1) == kIOReturnSuccess && capObj) {
+                        OSData *d = OSDynamicCast(OSData, capObj);
+                        uint32_t id = 0, sup = 0, defv = 0, step = 0, minv = 0, maxv = 0;
+                        if (d && parseLenovoCapData01Entry((const uint8_t *)d->getBytesNoCopy(), d->getLength(),
+                                                           &id, &sup, &defv, &step, &minv, &maxv)) {
+                            bool rw = (sup & (kTBFanCapSupportGet | kTBFanCapSupportSet)) ==
+                                      (kTBFanCapSupportGet | kTBFanCapSupportSet);
+                            if (rw && maxv >= minv && maxv > 0) {
+                                if (id == kTBPwrCap01CPUTempLimit) {
+                                    pwrWMAETempWritable = true;
+                                    pwrWMAETempMinC = tbClampU32(minv, kTBPwrHardMinTempC, kTBPwrHardMaxTempC);
+                                    pwrTempMaxC = tbClampU32(maxv, kTBPwrHardMinTempC, kTBPwrHardMaxTempC);
+                                } else if (id == kTBPwrCap01CPUSPL) {
+                                    pwrWMAESPLWritable = true;
+                                    pwrWMAESPLMinW = tbClampU32(minv, kTBPwrHardMinSPLW, kTBPwrHardMaxSPLW);
+                                    pwrSPLMaxW = tbClampU32(maxv, kTBPwrHardMinSPLW, kTBPwrHardMaxSPLW);
+                                } else if (id == kTBPwrCap01CPUSPPT) {
+                                    pwrWMAESPPTWritable = true;
+                                    pwrWMAESPPTMinW = tbClampU32(minv, kTBPwrHardMinSPPTW, kTBPwrHardMaxSPPTW);
+                                    pwrSPPTMaxW = tbClampU32(maxv, kTBPwrHardMinSPPTW, kTBPwrHardMaxSPPTW);
+                                } else if (id == kTBPwrCap01CPUFPPT) {
+                                    pwrWMAEFPPTWritable = true;
+                                    pwrWMAEFPPTMinW = tbClampU32(minv, kTBPwrHardMinFPPTW, kTBPwrHardMaxFPPTW);
+                                    pwrFPPTMaxW = tbClampU32(maxv, kTBPwrHardMinFPPTW, kTBPwrHardMaxFPPTW);
+                                }
+                            }
+                        }
+                        capObj->release();
+                    }
+                    idx->release();
+                }
+            }
+        }
+    }
+
+    if (!pwrALIBPresent && !pwrWMAETempWritable && !pwrWMAESPLWritable) {
+        pwrProbeState = -1;
+    } else {
+        pwrProbeState = 1;
+    }
+    publishPowerLimitPropertiesLocked();
+    LOG("CPU power-limit probe: ALIB=%s ready=%s blocked=%s WMAE=%s T=[%u..%uC] SPL=[%u..%uW] sPPT=[%u..%uW] fPPT=[%u..%uW]",
+        pwrALIBPresent ? "yes" : "no", pwrALIBReady ? "yes" : "no", pwrALIBBlocked ? "yes" : "no",
+        (pwrWMAETempWritable || pwrWMAESPLWritable) ? "yes" : "no",
+        kTBPwrHardMinTempC, pwrTempMaxC,
+        kTBPwrHardMinSPLW, pwrSPLMaxW,
+        kTBPwrHardMinSPPTW, pwrSPPTMaxW,
+        kTBPwrHardMinFPPTW, pwrFPPTMaxW);
+}
+
+IOReturn local_thinkbook_VPC::callBIOSAlibDPTCiLocked(uint8_t paramId, uint32_t value) {
+    if (!vpc || !pwrALIBReady) return kIOReturnNotReady;
+    uint8_t buf[7];
+    if (!buildDPTCiBuffer(paramId, value, buf)) return kIOReturnBadArgument;
+
+    OSNumber *func = OSNumber::withNumber((uint64_t)kTBALIBFuncDPTCi, 32);
+    OSData   *data = OSData::withBytes(buf, sizeof(buf));
+    if (!func || !data) {
+        OSSafeReleaseNULL(func); OSSafeReleaseNULL(data);
+        return kIOReturnNoMemory;
+    }
+    OSObject *params[2] = {func, data};
+    OSObject *retObj = nullptr;
+    IOReturn r = vpc->evaluateObject("\\_SB.ALIB", &retObj, params, 2);
+    func->release(); data->release();
+    OSSafeReleaseNULL(retObj);
+    return r;
+}
+
+struct PowerLimitSetArgs {
+    TBPowerLimits req;
+    TBPowerLimits applied;
+};
+
+IOReturn local_thinkbook_VPC::pwrActionGetStatus(OSObject *owner, void *a0, void *, void *, void *) {
+    auto *self = OSDynamicCast(local_thinkbook_VPC, owner);
+    auto *st = (TBPowerLimitStatus *)a0;
+    if (!self || !st) return kIOReturnBadArgument;
+    bzero(st, sizeof(*st));
+    st->version = kTBPowerLimitStatusVersion;
+
+    self->probePowerLimitCapabilitiesLocked();
+    if (self->pwrProbeState != 1) return kIOReturnSuccess;
+
+    uint32_t flags = kTBPwrFlagSupported;
+    if (self->pwrALIBReady)   flags |= kTBPwrFlagALIBReady;
+    if (self->pwrALIBBlocked) flags |= kTBPwrFlagALIBBlocked;
+    if (self->pwrWMAETempWritable || self->pwrWMAESPLWritable) flags |= kTBPwrFlagWMAESupported;
+    if (self->pwrCustomActive) flags |= kTBPwrFlagCustomActive;
+
+    // Check current DYTC mode read-only to see if EC0.FCMO is in Custom Mode (CFI2 == 0x5).
+    uint32_t dytcVal = 0;
+    if (self->evaluate(kTBMethodDYTC, 2, &dytcVal) == kIOReturnSuccess) {
+        if (((dytcVal >> 8) & 0xFU) == 0x5U) {
+            flags |= kTBPwrFlagDYTCCustomMode;
+        }
+    }
+
+    st->flags        = flags;
+    st->tempMinC     = kTBPwrHardMinTempC;
+    st->tempMaxC     = self->pwrTempMaxC;
+    st->wmaeTempMinC = self->pwrWMAETempMinC;
+    st->splMinW      = kTBPwrHardMinSPLW;
+    st->splMaxW      = self->pwrSPLMaxW;
+    st->wmaeSPLMinW  = self->pwrWMAESPLMinW;
+    st->spptMinW     = kTBPwrHardMinSPPTW;
+    st->spptMaxW     = self->pwrSPPTMaxW;
+    st->fpptMinW     = kTBPwrHardMinFPPTW;
+    st->fpptMaxW     = self->pwrFPPTMaxW;
+
+    if (self->pwrCustomActive) {
+        st->appliedTempC = self->pwrApplied.tempC;
+        st->appliedSPLW  = self->pwrApplied.splW;
+        st->appliedSPPTW = self->pwrApplied.spptW;
+        st->appliedFPPTW = self->pwrApplied.fpptW;
+    } else if (self->fanProbeState == 1) {
+        uint32_t v = 0;
+        if (self->pwrWMAETempWritable && self->wmaeGetLocked(kTBPwrAttrCPUTempLimit, &v) == kIOReturnSuccess)
+            st->appliedTempC = v;
+        if (self->pwrWMAESPLWritable && self->wmaeGetLocked(kTBPwrAttrCPUSPL, &v) == kIOReturnSuccess)
+            st->appliedSPLW = v;
+        if (self->pwrWMAESPPTWritable && self->wmaeGetLocked(kTBPwrAttrCPUSPPT, &v) == kIOReturnSuccess)
+            st->appliedSPPTW = v;
+        if (self->pwrWMAEFPPTWritable && self->wmaeGetLocked(kTBPwrAttrCPUFPPT, &v) == kIOReturnSuccess)
+            st->appliedFPPTW = v;
+    }
+    return kIOReturnSuccess;
+}
+
+IOReturn local_thinkbook_VPC::pwrActionSet(OSObject *owner, void *a0, void *, void *, void *) {
+    auto *self = OSDynamicCast(local_thinkbook_VPC, owner);
+    auto *args = (PowerLimitSetArgs *)a0;
+    if (!self || !args) return kIOReturnBadArgument;
+
+    self->probePowerLimitCapabilitiesLocked();
+    if (self->pwrProbeState != 1) return kIOReturnUnsupported;
+    if (!self->pwrALIBReady) {
+        // Blocked by older SSDT-ALIBFix Rev 2 (or \_SB.ALIB absent): refuse clearly instead of silent no-op.
+        LOG("CPU power-limit set refused: ALIB(0x0C) not ready (blocked=%d)", self->pwrALIBBlocked);
+        return kIOReturnNotReady;
+    }
+
+    TBPowerLimits lim = sanitizePowerLimits(args->req, self->pwrTempMaxC, self->pwrSPLMaxW,
+                                            self->pwrSPPTMaxW, self->pwrFPPTMaxW);
+
+    // 1. Switch DYTC into Custom Mode (0x1F5001 -> EC0.FCMO=3, ODV1=3) so WMAE forwards to FNQT/SALB
+    //    and EC does not overwrite our limits with a stock Balanced/Performance FNQX table.
+    uint32_t dytcOut = 0;
+    (void)self->evaluate(kTBMethodDYTC, kTBDYTCCustomModeSet, &dytcOut);
+
+    // 2. Apply via official GZFD.WMAE when inside WQA5 range, and via BIOS \_SB.ALIB(0x0C) DPTCi
+    //    when extending down into the 70-84°C / 25-49W quiet envelope (same BIOS AM00 mutex path).
+    IOReturn r = kIOReturnSuccess;
+    if (self->pwrWMAETempWritable && lim.tempC >= self->pwrWMAETempMinC) {
+        r = self->wmaeSetLocked(kTBPwrAttrCPUTempLimit, lim.tempC);
+    } else {
+        if (self->pwrWMAETempWritable) (void)self->wmaeSetLocked(kTBPwrAttrCPUTempLimit, self->pwrWMAETempMinC);
+        r = self->callBIOSAlibDPTCiLocked(kTBDPTCiParamTempLimitC, lim.tempC);
+    }
+    if (r != kIOReturnSuccess) return r;
+
+    if (self->pwrWMAESPLWritable && lim.splW >= self->pwrWMAESPLMinW) {
+        r = self->wmaeSetLocked(kTBPwrAttrCPUSPL, lim.splW);
+    } else {
+        if (self->pwrWMAESPLWritable) (void)self->wmaeSetLocked(kTBPwrAttrCPUSPL, self->pwrWMAESPLMinW);
+        r = self->callBIOSAlibDPTCiLocked(kTBDPTCiParamSPLmW, lim.splW * 1000U);
+    }
+    if (r != kIOReturnSuccess) return r;
+
+    if (self->pwrWMAESPPTWritable && lim.spptW >= self->pwrWMAESPPTMinW) {
+        r = self->wmaeSetLocked(kTBPwrAttrCPUSPPT, lim.spptW);
+    } else {
+        if (self->pwrWMAESPPTWritable) (void)self->wmaeSetLocked(kTBPwrAttrCPUSPPT, self->pwrWMAESPPTMinW);
+        r = self->callBIOSAlibDPTCiLocked(kTBDPTCiParamSPPTmW, lim.spptW * 1000U);
+    }
+    if (r != kIOReturnSuccess) return r;
+
+    if (self->pwrWMAEFPPTWritable && lim.fpptW >= self->pwrWMAEFPPTMinW) {
+        r = self->wmaeSetLocked(kTBPwrAttrCPUFPPT, lim.fpptW);
+    } else {
+        if (self->pwrWMAEFPPTWritable) (void)self->wmaeSetLocked(kTBPwrAttrCPUFPPT, self->pwrWMAEFPPTMinW);
+        r = self->callBIOSAlibDPTCiLocked(kTBDPTCiParamFPPTmW, lim.fpptW * 1000U);
+    }
+    if (r != kIOReturnSuccess) return r;
+
+    self->pwrCustomActive = true;
+    self->pwrApplied = lim;
+    self->publishPowerLimitPropertiesLocked();
+    args->applied = lim;
+    LOG("CPU power limits applied: T=%uC SPL=%uW sPPT=%uW fPPT=%uW", lim.tempC, lim.splW, lim.spptW, lim.fpptW);
+    return kIOReturnSuccess;
+}
+
+IOReturn local_thinkbook_VPC::pwrActionReset(OSObject *owner, void *a0, void *, void *, void *) {
+    auto *self = OSDynamicCast(local_thinkbook_VPC, owner);
+    if (!self) return kIOReturnBadArgument;
+    uint32_t mode = (uint32_t)(uintptr_t)a0;
+    uint32_t dytcArg = kTBDYTCResetCooling;
+    if (mode == 1) dytcArg = kTBDYTCSetExtreme;
+    else if (mode == 2) dytcArg = kTBDYTCSetSaving;
+
+    self->pwrCustomActive = false;
+    self->pwrApplied = TBPowerLimits{0, 0, 0, 0};
+    self->publishPowerLimitPropertiesLocked();
+
+    uint32_t out = 0;
+    IOReturn r = self->evaluate(kTBMethodDYTC, dytcArg, &out);
+    LOG("CPU power limits reset to stock DYTC (mode=%u, r=0x%x)", mode, r);
+    return r;
+}
+
+IOReturn local_thinkbook_VPC::pwrActionClearCustomFlag(OSObject *owner, void *, void *, void *, void *) {
+    auto *self = OSDynamicCast(local_thinkbook_VPC, owner);
+    if (!self) return kIOReturnSuccess;
+    if (self->pwrCustomActive) {
+        self->pwrCustomActive = false;
+        self->pwrApplied = TBPowerLimits{0, 0, 0, 0};
+        self->publishPowerLimitPropertiesLocked();
+    }
+    return kIOReturnSuccess;
+}
+
+IOReturn local_thinkbook_VPC::powerLimitGetStatus(TBPowerLimitStatus *outStatus) {
+    if (!outStatus) return kIOReturnBadArgument;
+    if (!fanGate) return kIOReturnNotReady;
+    return fanGate->runAction(&local_thinkbook_VPC::pwrActionGetStatus, outStatus);
+}
+
+IOReturn local_thinkbook_VPC::powerLimitSet(uint32_t tempC, uint32_t splW, uint32_t spptW, uint32_t fpptW,
+                                            TBPowerLimits *appliedOut) {
+    if (!fanGate) return kIOReturnNotReady;
+    PowerLimitSetArgs args{{tempC, splW, spptW, fpptW}, {0, 0, 0, 0}};
+    IOReturn r = fanGate->runAction(&local_thinkbook_VPC::pwrActionSet, &args);
+    if (r == kIOReturnSuccess && appliedOut) *appliedOut = args.applied;
+    return r;
+}
+
+IOReturn local_thinkbook_VPC::powerLimitReset(uint32_t dytcMode) {
+    if (!fanGate) return kIOReturnNotReady;
+    return fanGate->runAction(&local_thinkbook_VPC::pwrActionReset, (void *)(uintptr_t)dytcMode);
 }
 
 IOReturn local_thinkbook_VPC::fanActionGetStatus(OSObject *owner, void *a0, void *, void *, void *) {
@@ -1204,6 +1541,37 @@ IOReturn local_thinkbook_VPCUserClient::externalMethod(uint32_t selector, IOExte
     case kTBSelectorFanRelease: {
         if (args->scalarInputCount != 0 || args->scalarOutputCount != 0) return kIOReturnBadArgument;
         return owner->fanRelease(kTBFanReleaseManual);
+    }
+    case kTBSelectorPowerLimitGetStatus: {
+        if (args->scalarInputCount != 0 || !args->structureOutput || args->structureOutputSize < sizeof(TBPowerLimitStatus))
+            return kIOReturnBadArgument;
+        TBPowerLimitStatus st{};
+        IOReturn r = owner->powerLimitGetStatus(&st);
+        if (r == kIOReturnSuccess) {
+            memcpy(args->structureOutput, &st, sizeof(st));
+            args->structureOutputSize = sizeof(st);
+        }
+        return r;
+    }
+    case kTBSelectorPowerLimitSet: {
+        if (args->scalarInputCount != 4 || args->scalarOutputCount != 4) return kIOReturnBadArgument;
+        TBPowerLimits applied{};
+        IOReturn r = owner->powerLimitSet((uint32_t)args->scalarInput[0],
+                                          (uint32_t)args->scalarInput[1],
+                                          (uint32_t)args->scalarInput[2],
+                                          (uint32_t)args->scalarInput[3],
+                                          &applied);
+        if (r == kIOReturnSuccess) {
+            args->scalarOutput[0] = applied.tempC;
+            args->scalarOutput[1] = applied.splW;
+            args->scalarOutput[2] = applied.spptW;
+            args->scalarOutput[3] = applied.fpptW;
+        }
+        return r;
+    }
+    case kTBSelectorPowerLimitReset: {
+        if (args->scalarInputCount != 1 || args->scalarOutputCount != 0) return kIOReturnBadArgument;
+        return owner->powerLimitReset((uint32_t)args->scalarInput[0]);
     }
     }
     return kIOReturnUnsupported;

@@ -65,8 +65,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let i = args.firstIndex(of: "--snapshot-fans"), i + 1 < args.count {
             ToolboxModel.shared.fillDemoFanStatus()
-            snapshot(FanControlWindowView().environmentObject(ToolboxModel.shared),
-                     size: NSSize(width: 560, height: 720), to: args[i + 1]); return
+            snapshot(FanControlWindowView(initialTab: .fanCurve).environmentObject(ToolboxModel.shared),
+                     size: NSSize(width: 560, height: 760), to: args[i + 1]); return
+        }
+        if let i = args.firstIndex(of: "--snapshot-power"), i + 1 < args.count {
+            ToolboxModel.shared.fillDemoPowerLimitStatus()
+            snapshot(FanControlWindowView(initialTab: .cpuPowerLimits).environmentObject(ToolboxModel.shared),
+                     size: NSSize(width: 560, height: 760), to: args[i + 1]); return
         }
         if let i = args.firstIndex(of: "--snapshot-menu"), i + 1 < args.count {
             // `-panelChart temperature|fans` also opens that chart, filled with 10 minutes of sample data.
@@ -127,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let w = NSWindow(contentViewController: NSHostingController(
                 rootView: FanControlWindowView().environmentObject(ToolboxModel.shared)
             ))
-            w.title = L("Dual-Fan Control")
+            w.title = L("Thermal & Fan Control")
             w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
             w.hidesOnDeactivate = false
@@ -331,7 +336,7 @@ struct ToolboxContent: View {
                     }
                 }
             }
-            if model.fanControlAvailable || model.fanNeedsKextUpdate {
+            if model.fanControlAvailable || model.fanNeedsKextUpdate || model.powerLimitAvailable {
                 fanControlRow
             }
             if let gpu = model.gpuTelemetry {
@@ -387,7 +392,7 @@ struct ToolboxContent: View {
                 .buttonStyle(PanelPillButtonStyle())
                 .help(L("Immediately return dual-fan control to the EC"))
             }
-            Button(model.fanControlAvailable ? "Fan Curve…" : "Fan…", action: openFanControl)
+            Button(model.fanControlAvailable || model.powerLimitAvailable ? "Thermal…" : "Fan…", action: openFanControl)
                 .buttonStyle(PanelPillButtonStyle())
         }
         .padding(.vertical, 1)
@@ -397,19 +402,25 @@ struct ToolboxContent: View {
         if model.fanNeedsKextUpdate {
             return L("Fan control (kext 1.6.0+)")
         }
+        let pwrSuffix: String
+        if let p = model.powerLimitStatus, p.customActive {
+            pwrSuffix = " · \(p.appliedTempC)°C/\(p.appliedSPLW)W"
+        } else {
+            pwrSuffix = ""
+        }
         if model.fanConfig.mode == .fullSpeed || model.fanStatus?.fullSpeed == true {
-            return L("Fan mode: Full Speed")
+            return L("Fan mode: Full Speed") + pwrSuffix
         }
         if model.fanStatus?.emergencyOverheat == true || model.fanEvaluator.emergencyLatched {
-            return L("Overheat · Max Cooling")
+            return L("Overheat · Max Cooling") + pwrSuffix
         }
         switch model.fanConfig.mode {
         case .auto:
-            return L("Fan mode: EC Auto")
+            return L("Fan mode: EC Auto") + pwrSuffix
         case .fullSpeed:
-            return L("Fan mode: Full Speed")
+            return L("Fan mode: Full Speed") + pwrSuffix
         case .customCurve:
-            return L("Fan curve: %@", model.fanConfig.preset.title)
+            return L("Fan curve: %@", model.fanConfig.preset.title) + pwrSuffix
         }
     }
 

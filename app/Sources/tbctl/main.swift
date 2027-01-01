@@ -26,6 +26,11 @@ tbctl — ThinkBook toolbox command line
                                                 toggle max-RPM FullSpeed mode (drives Fan 1 & 2 to maxRPM under lease)
   tbctl fan set <rpm1> <rpm2> [--ttl <2-15>] [--hold]
                                                 set Fan 1 & Fan 2 target RPMs (0 = EC auto; kernel watchdog auto-returns)
+  tbctl power-limit status                      show BIOS ALIB(0x0C) readiness, WQA5 limits & active CPU temp/power wall
+  tbctl power-limit set [--preset ultra-quiet|balanced|performance] [--temp <70-100>] [--spl <25-125>] [--sppt <30-145>] [--fppt <35-155>]
+                                                set CPU temperature & SPL/sPPT/fPPT power limits via BIOS ALIB(0x0C)/WMAE
+  tbctl power-limit reset [cooling|saving|extreme]
+                                                hand CPU temp/power limits back to stock Lenovo DYTC mode
   tbctl efi-check [discrete|hybrid] [--beta|--stable]
                                                 check GitHub Releases for OpenCore EFI updates (G6 ADR)
   tbctl efi-verify <efi.zip> [sha256]           verify local EFI archive SHA-256 and OpenCore structure
@@ -444,6 +449,15 @@ do {
             }
             print("Fans              \(fan.fan1ActualRPM) · \(fan.fan2ActualRPM) RPM  [\(modeDesc)]")
         }
+        if let pwr = try? tb.vpc.readPowerLimitStatus(), pwr.supported {
+            if pwr.alibBlocked {
+                print("CPU limits        ALIB(0x0C) blocked (update EFI to SSDT-ALIBFix.aml Rev 3+)")
+            } else if pwr.customActive {
+                print("CPU limits        \(pwr.appliedTempC)°C · SPL \(pwr.appliedSPLW)W / sPPT \(pwr.appliedSPPTW)W / fPPT \(pwr.appliedFPPTW)W  [Custom]")
+            } else {
+                print("CPU limits        stock DYTC  (\(pwr.alibReady ? "ALIB 0x0C ready" : "ALIB 0x0C unavailable"))")
+            }
+        }
         let raw = [("GBMD", s.rawGBMD), ("HALS", s.rawHALS), ("DYTC", s.rawDYTC)]
             .map { "\($0.0)=\($0.1.map { "0x" + String($0, radix: 16) } ?? "-")" }
         print("Raw               \(raw.joined(separator: " "))")
@@ -595,6 +609,84 @@ do {
             } else {
                 print("Applied: Fan1=\(applied.fan1RPM) RPM, Fan2=\(applied.fan2RPM) RPM (kernel lease \(clampedTTL)s; watchdog auto-returns to EC)")
             }
+        default:
+            fail(usage)
+        }
+    case "power-limit":
+        let sub = args.dropFirst().first?.lowercased()
+        switch sub {
+        case nil, "status":
+            let st = try tb.vpc.readPowerLimitStatus()
+            print("Supported         \(st.supported ? "yes" : "no")")
+            if st.supported {
+                let alibState = st.alibReady ? "ready (pass-through enabled)"
+                    : (st.alibBlocked ? "BLOCKED by SSDT-ALIBFix Rev 2 (update EFI to Rev 3+)" : "unavailable")
+                print("BIOS ALIB(0x0C)   \(alibState)")
+                print("WMAE / WQA5       \(st.wmaeSupported ? "available" : "unavailable")")
+                print("CPU Temp range    \(st.tempMinC)–\(st.tempMaxC)°C  (WMAE min \(st.wmaeTempMinC)°C)")
+                print("CPU SPL range     \(st.splMinW)–\(st.splMaxW) W  (WMAE min \(st.wmaeSPLMinW) W)")
+                print("CPU sPPT range    \(st.spptMinW)–\(st.spptMaxW) W")
+                print("CPU fPPT range    \(st.fpptMinW)–\(st.fpptMaxW) W")
+                if st.customActive {
+                    print("Active mode       Custom (\(st.appliedTempC)°C · SPL \(st.appliedSPLW)W / sPPT \(st.appliedSPPTW)W / fPPT \(st.appliedFPPTW)W)")
+                } else {
+                    print("Active mode       Stock DYTC\(st.dytcCustomMode ? " (DYTC Custom)" : "")")
+                }
+            }
+        case "set":
+            let st = try tb.vpc.readPowerLimitStatus()
+            var base = st.customActive ? (st.appliedValues ?? PowerLimitPreset.balancedOffice.values!) : PowerLimitPreset.balancedOffice.values!
+            var tempOpt: Int?
+            var splOpt: Int?
+            var spptOpt: Int?
+            var fpptOpt: Int?
+            var idx = 2
+            while idx < args.count {
+                switch args[idx].lowercased() {
+                case "--preset":
+                    guard idx + 1 < args.count else { fail(usage) }
+                    switch args[idx + 1].lowercased() {
+                    case "ultra-quiet", "quiet": base = PowerLimitPreset.ultraQuiet.values!
+                    case "balanced", "office":   base = PowerLimitPreset.balancedOffice.values!
+                    case "performance", "perf":  base = PowerLimitPreset.performance.values!
+                    default: fail(usage)
+                    }
+                    idx += 2
+                case "--temp":
+                    guard idx + 1 < args.count, let v = Int(args[idx + 1]) else { fail(usage) }
+                    tempOpt = v; idx += 2
+                case "--spl":
+                    guard idx + 1 < args.count, let v = Int(args[idx + 1]) else { fail(usage) }
+                    splOpt = v; idx += 2
+                case "--sppt":
+                    guard idx + 1 < args.count, let v = Int(args[idx + 1]) else { fail(usage) }
+                    spptOpt = v; idx += 2
+                case "--fppt":
+                    guard idx + 1 < args.count, let v = Int(args[idx + 1]) else { fail(usage) }
+                    fpptOpt = v; idx += 2
+                default:
+                    fail(usage)
+                }
+            }
+            let req = PowerLimitValues(
+                tempC: tempOpt ?? base.tempC,
+                splW: splOpt ?? base.splW,
+                spptW: spptOpt ?? max(splOpt ?? base.splW, base.spptW),
+                fpptW: fpptOpt ?? max(spptOpt ?? max(splOpt ?? base.splW, base.spptW), base.fpptW)
+            ).sanitized(against: st)
+            let applied = try tb.vpc.setPowerLimits(req)
+            print("Applied CPU limits: Temp=\(applied.tempC)°C · SPL=\(applied.splW)W · sPPT=\(applied.spptW)W · fPPT=\(applied.fpptW)W")
+        case "reset":
+            let modeStr = args.dropFirst(2).first?.lowercased() ?? "cooling"
+            let target: PowerLimitResetTarget
+            switch modeStr {
+            case "cooling", "balanced": target = .intelligentCooling
+            case "extreme", "perf":     target = .extremePerformance
+            case "saving", "quiet":     target = .batterySaving
+            default: fail(usage)
+            }
+            try tb.vpc.resetPowerLimits(to: target)
+            print("CPU power/temp limits returned to stock Lenovo DYTC (\(modeStr)).")
         default:
             fail(usage)
         }

@@ -1,24 +1,51 @@
 import SwiftUI
 import ThinkBookKit
 
-/// Standalone window for dual-fan control (EC Auto / Full Speed / Custom Dual-Fan Curve)
-/// backed by ThinkBookVPC.kext v1.6.0+ WMI Other Mode + kernel lease watchdog.
+enum ThermalControlTab: String, CaseIterable, Identifiable {
+    case fanCurve
+    case cpuPowerLimits
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .fanCurve:       return L("Fan Curve")
+        case .cpuPowerLimits: return L("CPU Temp & Power")
+        }
+    }
+}
+
+/// Unified compact thermal window housing:
+/// 1) Dual-Fan Control (EC Auto / Full Speed / 8945HX Custom Curve + kernel watchdog)
+/// 2) CPU Temperature & Power Limits (official BIOS ALIB 0x0C DPTCi + DYTC Custom Mode + WQA5/WMAE)
 struct FanControlWindowView: View {
     @EnvironmentObject var model: ToolboxModel
+    @State private var activeTab: ThermalControlTab
     @State private var selectedFan: Int = 1 // 1 = Fan 1 (CPU), 2 = Fan 2 (GPU)
+
+    // Draft slider values for CPU Temp & Power Limits
+    @State private var draftTempC: Double = 85
+    @State private var draftSPLW: Double = 55
+    @State private var draftSPPTW: Double = 70
+    @State private var draftFPPTW: Double = 85
+
+    init(initialTab: ThermalControlTab = .fanCurve) {
+        _activeTab = State(initialValue: initialTab)
+    }
 
     private var status: FanControlStatus? { model.fanStatus }
     private var supported: Bool { status?.supported == true && status?.anyWritable == true }
+    private var pwrStatus: PowerLimitStatus? { model.powerLimitStatus }
 
     private var fan1Range: ClosedRange<Int> {
-        let lo = max(500, status?.fan1MinRPM ?? 1700)
-        let hi = max(lo, status?.fan1MaxRPM ?? 5100)
+        let lo = max(500, status?.fan1MinRPM ?? 1500)
+        let hi = max(lo, status?.fan1MaxRPM ?? 5500)
         return lo...hi
     }
 
     private var fan2Range: ClosedRange<Int> {
-        let lo = max(500, status?.fan2MinRPM ?? 1700)
-        let hi = max(lo, status?.fan2MaxRPM ?? 5100)
+        let lo = max(500, status?.fan2MinRPM ?? 1500)
+        let hi = max(lo, status?.fan2MaxRPM ?? 5500)
         return lo...hi
     }
 
@@ -53,28 +80,6 @@ struct FanControlWindowView: View {
         selectedFan == 1 ? FanCurveEvaluator.emergencyCPUTempC : FanCurveEvaluator.emergencyGPUTempC
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            statusHeaderCard
-            if !supported {
-                unsupportedBanner
-            } else {
-                modeControlCard
-                curveEditorCard
-            }
-            if let err = model.fanError {
-                Label(err, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            safetyFooter
-        }
-        .padding(16)
-        .frame(width: 560)
-        .onAppear { model.refreshFanStatus() }
-    }
-
     private var maxBoostDisplayRPM: Int {
         max(fan1Range.upperBound, fan2Range.upperBound)
     }
@@ -84,7 +89,62 @@ struct FanControlWindowView: View {
         return status?.emergencyOverheat == true || model.fanEvaluator.emergencyLatched
     }
 
-    // MARK: - Top Live Status Card
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("", selection: $activeTab) {
+                ForEach(ThermalControlTab.allCases) { tab in
+                    Text(tab.title).tag(tab)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+
+            if activeTab == .fanCurve {
+                fanCurveTabContent
+            } else {
+                cpuPowerLimitsTabContent
+            }
+        }
+        .padding(16)
+        .frame(width: 560)
+        .onAppear {
+            model.refreshFanStatus()
+            model.refreshPowerLimitStatus()
+            syncDraftPowerSliders(from: model.powerLimitConfig.values)
+        }
+        .onChange(of: model.powerLimitConfig.values) { newVals in
+            syncDraftPowerSliders(from: newVals)
+        }
+    }
+
+    private func syncDraftPowerSliders(from v: PowerLimitValues) {
+        draftTempC = Double(v.tempC)
+        draftSPLW = Double(v.splW)
+        draftSPPTW = Double(v.spptW)
+        draftFPPTW = Double(v.fpptW)
+    }
+
+    // =========================================================================
+    // MARK: - Tab 1: Dual-Fan Curve & Full Speed
+    // =========================================================================
+
+    @ViewBuilder
+    private var fanCurveTabContent: some View {
+        statusHeaderCard
+        if !supported {
+            unsupportedBanner
+        } else {
+            modeControlCard
+            curveEditorCard
+        }
+        if let err = model.fanError {
+            Label(err, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        safetyFooter
+    }
 
     private var statusHeaderCard: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -264,8 +324,6 @@ struct FanControlWindowView: View {
         .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
     }
 
-    // MARK: - Mode & Preset Selector
-
     private var modeControlCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -324,8 +382,6 @@ struct FanControlWindowView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.08), lineWidth: 1))
     }
 
-    // MARK: - Curve Chart + Point Table
-
     private var curveEditorCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -352,7 +408,7 @@ struct FanControlWindowView: View {
                 currentTempC: activeCurrentTempC,
                 emergencyTempC: activeEmergencyTempC
             )
-            .frame(height: 150)
+            .frame(height: 144)
 
             pointEditorRows
         }
@@ -434,7 +490,6 @@ struct FanControlWindowView: View {
     private func addCurvePoint() {
         var pts = activeCurveBinding.wrappedValue.points
         guard pts.count < 8 else { return }
-        // Insert midpoint in the widest temperature gap.
         var bestIdx = 0
         var bestGap = -1
         for i in 0..<(pts.count - 1) {
@@ -472,6 +527,302 @@ struct FanControlWindowView: View {
         HStack(spacing: 6) {
             Image(systemName: "shield.checkered").foregroundStyle(.teal)
             Text("Kernel watchdog (10s lease) automatically returns cooling to the EC on app exit, crash, or sleep; at CPU ≥ 100°C / GPU ≥ 87°C fans automatically boost to max RPM.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // =========================================================================
+    // MARK: - Tab 2: CPU Temperature & Power Limits (BIOS ALIB 0x0C DPTCi)
+    // =========================================================================
+
+    @ViewBuilder
+    private var cpuPowerLimitsTabContent: some View {
+        powerLimitHeaderCard
+        if model.powerLimitNeedsKextUpdate || pwrStatus?.supported != true {
+            powerLimitUnavailableBanner
+        } else {
+            if pwrStatus?.alibBlocked == true {
+                alibBlockedBanner
+            }
+            powerLimitPresetsCard
+            powerLimitSlidersCard
+        }
+        if let err = model.powerLimitError {
+            Label(err, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        powerLimitSafetyFooter
+    }
+
+    private var powerLimitHeaderCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "thermometer.snowflake")
+                    .font(.title3)
+                    .foregroundStyle(pwrStatus?.alibReady == true ? .blue : .orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("CPU Temp & Power Limits")
+                        .font(.headline)
+                    Text(powerLimitSummaryLine)
+                        .font(.caption)
+                        .foregroundStyle(pwrStatus?.alibBlocked == true ? .orange : .secondary)
+                }
+                Spacer()
+                Button {
+                    model.resetPowerLimitsToStock()
+                } label: {
+                    Label("Restore Stock DYTC", systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(pwrStatus?.customActive == true ? .orange : .secondary)
+                .controlSize(.small)
+                .disabled(pwrStatus?.supported != true)
+            }
+
+            HStack(spacing: 10) {
+                powerStatTile(
+                    title: L("CPU Temp"),
+                    primary: cpuTempText,
+                    secondary: pwrStatus?.customActive == true
+                        ? L("Limit %ld°C", pwrStatus?.appliedTempC ?? 0)
+                        : (model.state.performanceMode?.title ?? L("Stock DYTC"))
+                )
+                powerStatTile(
+                    title: L("CPU Power Envelope"),
+                    primary: pwrStatus?.customActive == true
+                        ? "\(pwrStatus?.appliedSPLW ?? 0) / \(pwrStatus?.appliedSPPTW ?? 0) / \(pwrStatus?.appliedFPPTW ?? 0) W"
+                        : L("Stock DYTC"),
+                    secondary: alibChannelBadgeText
+                )
+            }
+        }
+        .padding(12)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+    }
+
+    private func powerStatTile(title: String, primary: String, secondary: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption.weight(.semibold))
+            Text(verbatim: primary)
+                .font(.title3.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
+            Text(verbatim: secondary)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var alibChannelBadgeText: String {
+        guard let st = pwrStatus else {
+            return model.powerLimitNeedsKextUpdate
+                ? L("Needs ThinkBookVPC v1.7.0+")
+                : L("Status unavailable")
+        }
+        if st.alibReady { return L("BIOS ALIB(0x0C) Ready") }
+        if st.alibBlocked { return L("ALIB(0x0C) Blocked · Update SSDT-ALIBFix Rev 3") }
+        return L("BIOS ALIB(0x0C) Unavailable")
+    }
+
+    private var powerLimitSummaryLine: String {
+        guard let st = pwrStatus else {
+            return model.powerLimitNeedsKextUpdate
+                ? L("Requires ThinkBookVPC.kext v1.7.0 or newer in EFI.")
+                : L("CPU power/temperature control status unavailable.")
+        }
+        if !st.supported {
+            return L("This laptop does not expose AMD BIOS ALIB(0x0C) DPTCi.")
+        }
+        if st.alibBlocked {
+            return L("EFI SSDT-ALIBFix Rev 2 blocks ALIB(0x0C); update to Rev 3+ to apply limits.")
+        }
+        if st.customActive {
+            return L("Custom CPU limits active (%ld°C · SPL %ldW / sPPT %ldW / fPPT %ldW)",
+                     st.appliedTempC, st.appliedSPLW, st.appliedSPPTW, st.appliedFPPTW)
+        }
+        return L("Managed by stock Lenovo DYTC (Battery Saving uses 70°C · 45W once ALIB 0x0C is enabled)")
+    }
+
+    private var powerLimitUnavailableBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(
+                model.powerLimitNeedsKextUpdate
+                    ? "ThinkBookVPC.kext v1.7.0+ Required"
+                    : "CPU Power & Temp Limits Unavailable",
+                systemImage: "info.circle.fill"
+            )
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.orange)
+            Text(
+                model.powerLimitNeedsKextUpdate
+                    ? "Update EFI/OC/Kexts/ThinkBookVPC.kext to v1.7.0+ (alongside SSDT-ALIBFix.aml Rev 3) and restart to enable official BIOS ALIB(0x0C) CPU temperature and power limits."
+                    : "This system's ACPI tables do not expose AMD BIOS ALIB(0x0C) DPTCi or Lenovo WQA5/WMAE CPU limit controls."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var alibBlockedBanner: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text("Detected older SSDT-ALIBFix (Rev 2) intercepting \\_SB.ALIB(0x0C). Update your OpenCore EFI to SSDT-ALIBFix.aml Rev 3+ and restart so both stock Battery Saving (70°C/45W) and custom CPU limits reach the AMD SMU.")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var powerLimitPresetsCard: some View {
+        let disabled = pwrStatus?.canApplyLimits != true
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Quick Presets").font(.subheadline.weight(.semibold))
+            HStack(spacing: 8) {
+                ForEach(PowerLimitPreset.quickPresets) { preset in
+                    let isSelected = model.powerLimitConfig.preset == preset
+                    Button {
+                        model.applyPowerLimitPreset(preset)
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text(preset.title).font(.caption.weight(.semibold)).lineLimit(1)
+                            Text(preset.subtitle).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(isSelected ? .accentColor : .secondary)
+                    .disabled(preset != .stock && disabled)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+    }
+
+    private var powerLimitSlidersCard: some View {
+        let st = pwrStatus ?? PowerLimitStatus()
+        let disabled = st.canApplyLimits != true
+        let tempRange = Double(st.tempMinC)...Double(max(st.tempMinC, st.tempMaxC))
+        let splRange  = Double(st.splMinW)...Double(max(st.splMinW, st.splMaxW))
+        let spptRange = Double(st.spptMinW)...Double(max(st.spptMinW, st.spptMaxW))
+        let fpptRange = Double(st.fpptMinW)...Double(max(st.fpptMinW, st.fpptMaxW))
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Custom CPU Limits").font(.subheadline.weight(.semibold))
+                Spacer()
+                Button("Apply Custom Limits") {
+                    let vals = PowerLimitValues(
+                        tempC: Int(draftTempC.rounded()),
+                        splW: Int(draftSPLW.rounded()),
+                        spptW: Int(draftSPPTW.rounded()),
+                        fpptW: Int(draftFPPTW.rounded())
+                    ).sanitized(against: pwrStatus)
+                    model.applyCustomPowerLimits(vals, preset: .custom)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(disabled)
+            }
+
+            powerSliderRow(
+                title: L("CPU Temp Limit (Tctl)"),
+                valueText: "\(Int(draftTempC.rounded()))°C",
+                rangeText: "\(st.tempMinC)–\(st.tempMaxC)°C",
+                value: $draftTempC,
+                range: tempRange,
+                disabled: disabled
+            )
+            powerSliderRow(
+                title: L("Sustained Power (SPL)"),
+                valueText: "\(Int(draftSPLW.rounded())) W",
+                rangeText: "\(st.splMinW)–\(st.splMaxW) W",
+                value: Binding(
+                    get: { draftSPLW },
+                    set: { v in
+                        draftSPLW = v
+                        if draftSPPTW < v { draftSPPTW = min(v, spptRange.upperBound) }
+                        if draftFPPTW < draftSPPTW { draftFPPTW = min(draftSPPTW, fpptRange.upperBound) }
+                    }
+                ),
+                range: splRange,
+                disabled: disabled
+            )
+            powerSliderRow(
+                title: L("Slow PPT (sPPT)"),
+                valueText: "\(Int(draftSPPTW.rounded())) W",
+                rangeText: "\(st.spptMinW)–\(st.spptMaxW) W",
+                value: Binding(
+                    get: { draftSPPTW },
+                    set: { v in
+                        draftSPPTW = max(v, draftSPLW)
+                        if draftFPPTW < draftSPPTW { draftFPPTW = min(draftSPPTW, fpptRange.upperBound) }
+                    }
+                ),
+                range: spptRange,
+                disabled: disabled
+            )
+            powerSliderRow(
+                title: L("Fast PPT (fPPT)"),
+                valueText: "\(Int(draftFPPTW.rounded())) W",
+                rangeText: "\(st.fpptMinW)–\(st.fpptMaxW) W",
+                value: Binding(
+                    get: { draftFPPTW },
+                    set: { v in
+                        draftFPPTW = max(v, draftSPPTW)
+                    }
+                ),
+                range: fpptRange,
+                disabled: disabled
+            )
+        }
+        .padding(12)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+    }
+
+    private func powerSliderRow(
+        title: String,
+        valueText: String,
+        rangeText: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        disabled: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(title).font(.caption.weight(.medium))
+                Text(verbatim: "(\(rangeText))").font(.caption2).foregroundStyle(.tertiary)
+                Spacer()
+                Text(verbatim: valueText).font(.caption.weight(.semibold).monospacedDigit())
+            }
+            Slider(value: value, in: range, step: 1)
+                .controlSize(.small)
+                .disabled(disabled)
+        }
+    }
+
+    private var powerLimitSafetyFooter: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "shield.checkered").foregroundStyle(.blue)
+            Text("Uses official BIOS ALIB(0x0C) DPTCi & WMAE with hardware mutex \\_SB.AM00 (zero direct SMN/EC writes, SPL ≤ sPPT ≤ fPPT enforced). Switching to stock Power Mode restores factory DYTC profiles.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

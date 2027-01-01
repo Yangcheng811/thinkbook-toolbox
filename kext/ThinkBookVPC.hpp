@@ -19,13 +19,16 @@
 
 
 enum TBVPCSelector : uint32_t {
-    kTBSelectorEvaluate        = 0,  // in: method, arg                     out: result
-    kTBSelectorHasMethod       = 1,  // in: method                          out: 1/0
-    kTBSelectorReadEC          = 2,  // out: struct, kTBECSize bytes of EC RAM (read-only)
-    kTBSelectorFanGetStatus    = 3,  // out: struct TBFanStatus (64 bytes)
-    kTBSelectorFanSetTargets   = 4,  // in: fan1RPM, fan2RPM, ttl, flags    out: applied1, applied2
-    kTBSelectorFanSetFullSpeed = 5,  // in: enable, ttl, flags              out: appliedFullSpeed
-    kTBSelectorFanRelease      = 6,  // in: none                            out: none (return EC auto)
+    kTBSelectorEvaluate            = 0,  // in: method, arg                      out: result
+    kTBSelectorHasMethod           = 1,  // in: method                           out: 1/0
+    kTBSelectorReadEC              = 2,  // out: struct, kTBECSize bytes of EC RAM (read-only)
+    kTBSelectorFanGetStatus        = 3,  // out: struct TBFanStatus (64 bytes)
+    kTBSelectorFanSetTargets       = 4,  // in: fan1RPM, fan2RPM, ttl, flags     out: applied1, applied2
+    kTBSelectorFanSetFullSpeed     = 5,  // in: enable, ttl, flags               out: appliedFullSpeed
+    kTBSelectorFanRelease          = 6,  // in: none                             out: none (return EC auto)
+    kTBSelectorPowerLimitGetStatus = 7,  // out: struct TBPowerLimitStatus (64 bytes)
+    kTBSelectorPowerLimitSet       = 8,  // in: tempC, splW, spptW, fpptW        out: appliedTemp, spl, sppt, fppt
+    kTBSelectorPowerLimitReset     = 9,  // in: dytcMode (0=cooling,1=ext,2=sav) out: none
     kTBSelectorCount
 };
 
@@ -73,6 +76,12 @@ public:
                              uint32_t ttlSeconds, uint32_t flags, uint32_t *appliedFullSpeed);
     IOReturn fanRelease(uint32_t reason);
     void releaseFanLeaseForClient(local_thinkbook_VPCUserClient *client);
+
+    // Official BIOS ALIB(0x0C) DPTCi + WMAE/WQA5 CPU temperature & power limits (v1.7.0+).
+    IOReturn powerLimitGetStatus(TBPowerLimitStatus *outStatus);
+    IOReturn powerLimitSet(uint32_t tempC, uint32_t splW, uint32_t spptW, uint32_t fpptW,
+                           TBPowerLimits *appliedOut);
+    IOReturn powerLimitReset(uint32_t dytcMode);
 
 private:
     IOACPIPlatformDevice *vpc = nullptr;
@@ -126,6 +135,26 @@ private:
     uint32_t fanLastReleaseReason = kTBFanReleaseNone;
     local_thinkbook_VPCUserClient *fanLeaseOwner = nullptr;
 
+    // CPU power & temperature limit state (owned by fanGate on fanWorkLoop, v1.7.0+)
+    int pwrProbeState = 0;       // 0 untested, 1 probed, -1 unsupported
+    bool pwrALIBPresent = false;
+    bool pwrALIBReady = false;
+    bool pwrALIBBlocked = false;
+    bool pwrWMAETempWritable = false;
+    bool pwrWMAESPLWritable = false;
+    bool pwrWMAESPPTWritable = false;
+    bool pwrWMAEFPPTWritable = false;
+    uint32_t pwrWMAETempMinC = 85;
+    uint32_t pwrTempMaxC = kTBPwrHardMaxTempC;
+    uint32_t pwrWMAESPLMinW = 50;
+    uint32_t pwrSPLMaxW = kTBPwrHardMaxSPLW;
+    uint32_t pwrWMAESPPTMinW = 60;
+    uint32_t pwrSPPTMaxW = kTBPwrHardMaxSPPTW;
+    uint32_t pwrWMAEFPPTMinW = 70;
+    uint32_t pwrFPPTMaxW = kTBPwrHardMaxFPPTW;
+    bool pwrCustomActive = false;
+    TBPowerLimits pwrApplied = {0, 0, 0, 0};
+
     static uint64_t monotonicNowNS();
     static void fanWatchdogFired(OSObject *owner, IOTimerEventSource *sender);
     static IOReturn fanActionProbe(OSObject *owner, void *, void *, void *, void *);
@@ -134,14 +163,21 @@ private:
     static IOReturn fanActionSetFullSpeed(OSObject *owner, void *a0, void *, void *, void *);
     static IOReturn fanActionRelease(OSObject *owner, void *a0, void *, void *, void *);
     static IOReturn fanActionClientClose(OSObject *owner, void *a0, void *, void *, void *);
+    static IOReturn pwrActionGetStatus(OSObject *owner, void *a0, void *, void *, void *);
+    static IOReturn pwrActionSet(OSObject *owner, void *a0, void *, void *, void *);
+    static IOReturn pwrActionReset(OSObject *owner, void *a0, void *, void *, void *);
+    static IOReturn pwrActionClearCustomFlag(OSObject *owner, void *, void *, void *, void *);
 
     bool probeFanCapabilitiesLocked();
+    void probePowerLimitCapabilitiesLocked();
+    IOReturn callBIOSAlibDPTCiLocked(uint8_t paramId, uint32_t value);
     IOReturn wmaeGetLocked(uint32_t attrId, uint32_t *outVal);
     IOReturn wmaeSetLocked(uint32_t attrId, uint32_t value);
     void scheduleWatchdogLocked();
     void restoreECAutoLocked(uint32_t reason, bool forceClearFullSpeed);
     void onFanWatchdogLocked();
     void publishFanPropertiesLocked();
+    void publishPowerLimitPropertiesLocked();
 };
 
 // Message sent to user-space interest clients of local_thinkbook_WMIU on each Lenovo
